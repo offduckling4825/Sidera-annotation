@@ -1495,9 +1495,10 @@ fn render_region_inner(
     if app.whiteboard {
         if app.gpu_board.get() || ui_only {
             // The background, grid and conic section are drawn by wgpu. Only
-            // the labels, axis ends and handles stay on the CPU layer.
+            // the labels, axis ends and handles stay on the CPU layer. Limit
+            // label layout to the requested dirty region.
             if let Some(coord) = &app.coord {
-                if let Some(bounds) = coord_bounds(coord, 0, 0, app.screen_w, app.screen_h) {
+                if let Some(bounds) = coord_bounds(coord, x, y, x2, y2) {
                     let mut ctx = Ctx { palette: board_palette(app), pm: &mut pm, tr };
                     draw_coord_grid(fonts, &mut ctx, coord, bounds, !coord.editing, false);
                     ctx.tr = tr;
@@ -1505,27 +1506,54 @@ fn render_region_inner(
                 }
             }
         } else {
-            let mut cached = false;
-            if let Some(coord) = app.coord {
-                let key = coord_layer_key(app, coord);
-                let mut cache = app.coord_layer.borrow_mut();
-                if cache.as_ref().is_none_or(|layer| layer.key != key) {
-                    *cache = build_coord_layer(app, fonts, key, coord)
-                        .map(|pixmap| CoordLayer { key, pixmap });
-                }
-                if let Some(layer) = cache.as_ref() {
-                    let dx = -((x as f32) * sc).round() as i32;
-                    let dy = -((y as f32) * sc).round() as i32;
-                    pm.draw_pixmap(dx, dy, layer.pixmap.as_ref(),
-                        &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
-                    cached = true;
+            let full = x == 0 && y == 0 && x2 == app.screen_w && y2 == app.screen_h;
+            let mut painted = false;
+            if let Some(coord) = &app.coord {
+                let key = coord_layer_key(app, *coord);
+                let cache_valid = app.coord_layer.borrow().as_ref().is_some_and(|layer| layer.key == key);
+                if coord.editing || (!cache_valid && !full) {
+                    // Editing changes the grid or curve globally, so the cached
+                    // full-screen layer would be rebuilt on every motion. Draw
+                    // only this region directly instead (avoids an extra
+                    // full-screen allocation and copy at 4K).
+                    pm.fill(app.whiteboard_bg_color());
+                    if let Some(bounds) = coord_bounds(coord, x, y, x2, y2) {
+                        let mut ctx = Ctx { palette: board_palette(app), pm: &mut pm, tr };
+                        draw_coord_grid(fonts, &mut ctx, coord, bounds, !coord.editing, true);
+                        ctx.tr = tr;
+                        draw_axis_ends(&mut ctx, &fonts.for_settings(), coord, app.screen_w, app.screen_h);
+                        draw_coord_curve(&mut ctx, coord, bounds);
+                    }
+                    painted = true;
+                } else {
+                    let mut cache = app.coord_layer.borrow_mut();
+                    if cache.as_ref().is_none_or(|layer| layer.key != key) {
+                        *cache = build_coord_layer(app, fonts, key, *coord)
+                            .map(|pixmap| CoordLayer { key, pixmap });
+                    }
+                    if let Some(layer) = cache.as_ref() {
+                        let dx = -((x as f32) * sc).round() as i32;
+                        let dy = -((y as f32) * sc).round() as i32;
+                        pm.draw_pixmap(dx, dy, layer.pixmap.as_ref(),
+                            &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
+                        painted = true;
+                    }
+                    drop(cache);
+                    if painted {
+                        if let Some(bounds) = coord_bounds(coord, x, y, x2, y2) {
+                            let mut ctx = Ctx { palette: board_palette(app), pm: &mut pm, tr };
+                            draw_coord_curve(&mut ctx, coord, bounds);
+                        }
+                    }
                 }
             }
-            if !cached { pm.fill(app.whiteboard_bg_color()); }
-            if let Some(coord) = &app.coord {
-                if let Some(bounds) = coord_bounds(coord, 0, 0, app.screen_w, app.screen_h) {
-                    let mut ctx = Ctx { palette: board_palette(app), pm: &mut pm, tr };
-                    draw_coord_curve(&mut ctx, coord, bounds);
+            if !painted {
+                pm.fill(app.whiteboard_bg_color());
+                if let Some(coord) = &app.coord {
+                    if let Some(bounds) = coord_bounds(coord, x, y, x2, y2) {
+                        let mut ctx = Ctx { palette: board_palette(app), pm: &mut pm, tr };
+                        draw_coord_curve(&mut ctx, coord, bounds);
+                    }
                 }
             }
         }
@@ -2378,13 +2406,26 @@ fn draw_axis_ends(ctx: &mut Ctx, fonts: &Fonts, g: &crate::app::CoordGuide, w: i
     }
 }
 
-/// CPU overlay pixels affected by moving/rotating or changing a whiteboard
-/// guide. The GPU shader redraws the board itself, so only these regions need
-/// to be re-rasterized and uploaded while dragging on Wayland.
-pub fn coord_overlay_dirty(app: &App) -> Option<R> {
-    if !app.whiteboard { return None; }
-    let mut out = Some(whiteboard_edit_bar_rect(app));
-    let mut add = |r: R| { out = union_rect_pub(out, r); };
+/// CPU overlay rectangles affected by moving/rotating or changing a whiteboard
+/// guide. The GPU shader redraws the board itself, so only these disjoint
+/// pieces need to be re-rasterized and uploaded while dragging on Wayland.
+/// Keeping them separate avoids one bounding box that spans most of the screen
+/// when the edit bar, origin handle and curve axes are far apart.
+pub fn coord_overlay_rects(app: &App, controls: bool) -> Vec<R> {
+    if !app.whiteboard { return Vec::new(); }
+    let mut out = Vec::new();
+    let mut add = |r: R| {
+        let x = r.x.max(0);
+        let y = r.y.max(0);
+        let x2 = (r.x + r.w).min(app.screen_w);
+        let y2 = (r.y + r.h).min(app.screen_h);
+        if x2 > x && y2 > y {
+            out.push(R { x, y, w: x2 - x, h: y2 - y });
+        }
+    };
+    if controls {
+        add(whiteboard_edit_bar_rect(app));
+    }
     if let Some(coord) = app.coord {
         if coord.editing && app.conic_menu.is_none() {
             let pad = |x: f32, y: f32, n: i32| R {
@@ -2407,26 +2448,7 @@ pub fn coord_overlay_dirty(app: &App) -> Option<R> {
             add(R { x: x.round() as i32 - 24, y: y.round() as i32 - 24, w: 48, h: 48 });
         }
     }
-    out.map(|r| {
-        let x = r.x.max(0);
-        let y = r.y.max(0);
-        let x2 = (r.x + r.w).min(app.screen_w);
-        let y2 = (r.y + r.h).min(app.screen_h);
-        R { x, y, w: (x2 - x).max(0), h: (y2 - y).max(0) }
-    }).filter(|r| r.w > 0 && r.h > 0)
-}
-
-fn union_rect_pub(a: Option<R>, b: R) -> Option<R> {
-    Some(match a {
-        None => b,
-        Some(a) => {
-            let x = a.x.min(b.x);
-            let y = a.y.min(b.y);
-            let x2 = (a.x + a.w).max(b.x + b.w);
-            let y2 = (a.y + a.h).max(b.y + b.h);
-            R { x, y, w: x2 - x, h: y2 - y }
-        }
-    })
+    out
 }
 
 fn draw_coord_curve(ctx: &mut Ctx, coord: &crate::app::CoordGuide,
@@ -3105,6 +3127,21 @@ mod whiteboard_guide_tests {
         assert_ne!(second.data(), changed.data(), "the live conic must repaint");
         let after = app.coord_layer.borrow().as_ref().unwrap().key;
         assert_eq!(before, after, "shape edits must reuse the grid cache");
+    }
+
+    #[test]
+    fn gpu_guide_overlays_stay_as_separate_small_regions() {
+        let mut app = App::new(Pixmap::new(3840, 2160).unwrap(), 1920, 1080);
+        app.whiteboard = true;
+        let mut coord = crate::app::CoordGuide::new(1920, 1080,
+            crate::app::ConicKind::Hyperbola, crate::app::ConicDirection::Horizontal);
+        coord.editing = true;
+        app.coord = Some(coord);
+        let rects = coord_overlay_rects(&app, false);
+        assert!(rects.len() >= 3, "each overlay piece must stay separate: {rects:?}");
+        assert!(rects.iter().all(|r| r.w < 500 && r.h < 500), "a wide union would upload most of the screen: {rects:?}");
+        let with_controls = coord_overlay_rects(&app, true);
+        assert!(with_controls.len() > rects.len(), "parameter bar is only needed for slider edits");
     }
 
     #[test]

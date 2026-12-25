@@ -297,6 +297,9 @@ pub struct App {
     pub render_backends: std::cell::Cell<u8>,
     /// True while the current frame is rendered through the GPU board path.
     pub gpu_board: std::cell::Cell<bool>,
+    /// Current renderer description shown in settings (for example the active
+    /// wgpu adapter or the CPU fallback), refreshed whenever a frame renders.
+    pub render_info: std::cell::RefCell<String>,
     /// Keep the neighbouring pages raw in memory and prefetch their thumbnails.
     pub preview_cache_enabled: bool,
     pub preview_cache_pages: i32,
@@ -485,6 +488,7 @@ impl App {
             render_backend: RenderBackend::Auto,
             render_backends: std::cell::Cell::new(0),
             gpu_board: std::cell::Cell::new(false),
+            render_info: std::cell::RefCell::new("CPU（tiny-skia）".into()),
             preview_cache_enabled: true,
             preview_cache_pages: 3,
             screenshot_feedback: Default::default(),

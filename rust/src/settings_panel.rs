@@ -41,7 +41,7 @@ fn quit_rect(app:&App)->R {
 fn both_backends(app:&App)->bool { app.render_backends.get() == 3 }
 
 fn count(app:&App)->usize {match app.settings_ui.tab {
-    Tab::Appearance=>7,Tab::General=>8+usize::from(both_backends(app)),Tab::Addins=>3,Tab::About=>5,
+    Tab::Appearance=>7,Tab::General=>9+usize::from(both_backends(app)),Tab::Addins=>3,Tab::About=>5,
     Tab::Developer=>if app.pen_tap.enabled {6} else {3},
     Tab::Experimental=>0,
 }}
@@ -97,11 +97,11 @@ pub fn controls(app:&App)->Vec<(SetHit,R)> {
         Tab::Developer=>if let Some(r)=row(app,2){out.push((SetHit::PenTapEnabled,r));},
         Tab::General=>{
             let extra=usize::from(both_backends(app));
-            for (hit,i) in [(SetHit::Autostart,0),(SetHit::GpuRender,3),(SetHit::ProcessBlock,4+extra),
-                (SetHit::PreviewCache,5+extra),(SetHit::ClassroomTimer,7+extra)] {
+            for (hit,i) in [(SetHit::Autostart,0),(SetHit::GpuRender,4),(SetHit::ProcessBlock,5+extra),
+                (SetHit::PreviewCache,6+extra),(SetHit::ClassroomTimer,8+extra)] {
                 if let Some(r)=row(app,i){out.push((hit,r));}
             }
-            if both_backends(app) { if let Some(r)=row(app,4){out.push((SetHit::RenderBackend,r));} }
+            if both_backends(app) { if let Some(r)=row(app,5){out.push((SetHit::RenderBackend,r));} }
         },
         Tab::Addins=>for (hit,i) in [(SetHit::WpsRegister,1),(SetHit::WpsRemove,2)] {if let Some(r)=row(app,i){out.push((hit,r));}},
         Tab::About=>{
@@ -138,7 +138,7 @@ pub fn sliders(app:&App)->Vec<SliderDef> {
             items
         }
         Tab::General=>{
-            let preview_index=6+usize::from(both_backends(app));
+            let preview_index=7+usize::from(both_backends(app));
             vec![(SliderId::StartupDelay,1,5.0,20.0,app.startup_delay as f32,1.0,false),
                 (SliderId::AutoExpand,2,1.0,20.0,app.sidebar_expand_minutes as f32,1.0,false),
                 (SliderId::PreviewPages,preview_index,1.0,5.0,app.preview_cache_pages as f32,1.0,false)]
@@ -307,8 +307,13 @@ fn draw_content(app:&App,fonts:&Fonts,ctx:&mut Ctx,icon:Option<&Pixmap>) {
                     toggle(ctx,app,r,ui::Control::Setting(SetHit::ToolbarIconsOnly),app.toolbar_icons_only);
                 }
                 (Tab::General,0)=>{card(ctx,fonts,r,"开机自动启动","登录桌面后启动",62);toggle(ctx,app,r,ui::Control::Setting(SetHit::Autostart),app.settings_ui.autostart);},
-                (Tab::General,3)=>{card(ctx,fonts,r,"渲染兼容模式","关闭时优先 GPU，开启后仅 CPU；重启生效",62);toggle(ctx,app,r,ui::Control::Setting(SetHit::GpuRender),app.render_compat);},
-                (Tab::General,4) if both_backends(app) => {
+                (Tab::General,3)=>{
+                    let info=app.render_info.borrow().clone();
+                    let detail=format!("当前：{info}");
+                    card(ctx,fonts,r,"显卡渲染",&detail,0);
+                },
+                (Tab::General,4)=>{card(ctx,fonts,r,"渲染兼容模式","关闭时优先显卡渲染，开启后仅用 CPU；重启生效",62);toggle(ctx,app,r,ui::Control::Setting(SetHit::GpuRender),app.render_compat);},
+                (Tab::General,5) if both_backends(app) => {
                     card(ctx,fonts,r,"渲染后端","显卡驱动同时支持 OpenGL 与 Vulkan",92);
                     let action=R {x:r.x+r.w-126,y:r.y+(r.h-32)/2,w:114,h:32};
                     ui::surface(ctx,action,6.0,c(palette.surface),c(palette.control_border()));

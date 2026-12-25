@@ -792,14 +792,13 @@ pub fn run(prepared:PreparedWayland,fonts:Fonts,icon:Option<Pixmap>,icon_big:Opt
     let fs_manager = registry_state.bind_one::<WpFractionalScaleManagerV1,WlState,()>(&qh,1..=1,()).ok();
     let viewporter = registry_state.bind_one::<WpViewporter,WlState,()>(&qh,1..=1,()).ok();
     let plasma_manager = registry_state.bind_one::<OrgKdePlasmaWindowManagement,WlState,()>(&qh,17..=23,()).ok();
-    // The wgpu OpenGL presentation path on Wayland can build a multi-second
-    // swapchain backlog under Plasma. Keep CPU tiny-skia as the safe default on
-    // this backend; SIDERA_WAYLAND_GPU=1 enables the throttled presenter for
-    // driver testing.
-    let requested_gpu = crate::gpu::requested();
-    let gpu_enabled = requested_gpu && std::env::var_os("SIDERA_WAYLAND_GPU").is_some();
-    if requested_gpu && !gpu_enabled {
-        log::info!("[GPU] Wayland 默认使用 CPU 上屏（SIDERA_WAYLAND_GPU=1 可启用实验性 GPU 路径）");
+    // GPU presentation is the default on Wayland as well (prefer OpenGL then
+    // Vulkan on Unix). The presenter is throttled and falls back to tiny-skia
+    // automatically when no adapter, surface or frame works. Compatibility mode
+    // (`renderCompat=1` / SIDERA_RENDER=cpu) keeps the CPU path available.
+    let gpu_enabled = crate::gpu::requested();
+    if !gpu_enabled {
+        log::info!("[GPU] Wayland 使用 CPU 上屏（渲染兼容模式或 SIDERA_RENDER=cpu）");
     }
     let mut state = WlState {registry_state,seat_state:SeatState::new(&globals,&qh),output_state:OutputState::new(&globals,&qh),
         shm,conn:conn.clone(),compositor,layer_shell,vk_manager,vp_manager,fs_manager,viewporter,

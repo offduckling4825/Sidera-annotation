@@ -286,6 +286,13 @@ impl Rt {
         let gpu_board = app.whiteboard && self.backend.gpu_active();
         app.gpu_board.set(gpu_board);
         app.render_backends.set(self.backend.available_backends());
+        let render_info = self.backend.render_info();
+        {
+            let mut current = app.render_info.borrow_mut();
+            if *current != render_info {
+                *current = render_info;
+            }
+        }
         self.backend.set_board(if gpu_board {
             crate::gpu::BoardUniforms::from_app(app)
         } else {
@@ -2424,6 +2431,19 @@ fn update_pen_preview(rt: &Rt, app: &mut App, at: Option<(i32, i32)>, released: 
     rt.redraw(app, dirty);
 }
 
+/// Repaint the CPU overlay pieces of a dragged whiteboard guide. The wgpu
+/// board shader already redraws the grid and curve; keeping each handle,
+/// focus and the parameter bar as separate dirty rectangles avoids merging
+/// distant corners of a 4K screen into one nearly full-screen upload.
+fn redraw_coord_overlays(rt: &Rt, app: &App, old: Vec<R>, controls: bool) {
+    let current = ui::coord_overlay_rects(app, controls);
+    for r in old.into_iter().chain(current) {
+        if r.w > 0 && r.h > 0 {
+            rt.redraw(app, r.with_paint_margin());
+        }
+    }
+}
+
 pub fn on_motion(rt: &Rt, app: &mut App, ip: &mut Ip, x: i32, y: i32) {
     if ip.wb_before.is_some_and(|(page, _, _)| !app.whiteboard || page != app.current_slide
         || !app.coord.is_some_and(|g| g.editing)) {
@@ -2434,20 +2454,17 @@ pub fn on_motion(rt: &Rt, app: &mut App, ip: &mut Ip, x: i32, y: i32) {
     if app.whiteboard {
         let gpu_board = app.whiteboard && rt.backend.gpu_active();
         if let Some(slider) = ip.wb_slider {
-            let old_overlay = gpu_board.then(|| ui::coord_overlay_dirty(app)).flatten();
+            let now = now_ms();
+            let interval = if gpu_board { 16 } else { 20 };
+            let due = now - ip.wb_redraw_at >= interval;
+            let old_overlay = if gpu_board && due { ui::coord_overlay_rects(app, true) } else { Vec::new() };
             adjust_guide_slider(app, slider, x);
             // Editing still redraws a full frame on CPU; with the GPU shader
             // redrawing the board itself, only the CPU overlay/handles change.
-            let now = now_ms();
-            if now - ip.wb_redraw_at >= 20 {
+            if due {
                 ip.wb_redraw_at = now;
                 if gpu_board {
-                    if let Some(r) = old_overlay.into_iter().chain(ui::coord_overlay_dirty(app)).reduce(|a, b| {
-                        let x = a.x.min(b.x); let y = a.y.min(b.y);
-                        R { x, y, w: (a.x + a.w).max(b.x + b.w) - x, h: (a.y + a.h).max(b.y + b.h) - y }
-                    }) {
-                        rt.redraw(app, r.with_paint_margin());
-                    }
+                    redraw_coord_overlays(rt, app, old_overlay, true);
                 } else {
                     rt.redraw_full(app);
                 }
@@ -2455,7 +2472,10 @@ pub fn on_motion(rt: &Rt, app: &mut App, ip: &mut Ip, x: i32, y: i32) {
             return;
         }
         if let Some(handle) = ip.wb_handle {
-            let old_overlay = gpu_board.then(|| ui::coord_overlay_dirty(app)).flatten();
+            let now = now_ms();
+            let interval = if gpu_board { 16 } else { 20 };
+            let due = now - ip.wb_redraw_at >= interval;
+            let old_overlay = if gpu_board && due { ui::coord_overlay_rects(app, false) } else { Vec::new() };
             if let Some(coord) = app.coord.as_mut() {
                 match handle {
                     WbHandle::Move => {
@@ -2469,16 +2489,10 @@ pub fn on_motion(rt: &Rt, app: &mut App, ip: &mut Ip, x: i32, y: i32) {
                 }
             }
             ip.wb_last = (x, y);
-            let now = now_ms();
-            if now - ip.wb_redraw_at >= 20 {
+            if due {
                 ip.wb_redraw_at = now;
                 if gpu_board {
-                    if let Some(r) = old_overlay.into_iter().chain(ui::coord_overlay_dirty(app)).reduce(|a, b| {
-                        let x = a.x.min(b.x); let y = a.y.min(b.y);
-                        R { x, y, w: (a.x + a.w).max(b.x + b.w) - x, h: (a.y + a.h).max(b.y + b.h) - y }
-                    }) {
-                        rt.redraw(app, r.with_paint_margin());
-                    }
+                    redraw_coord_overlays(rt, app, old_overlay, false);
                 } else {
                     rt.redraw_full(app);
                 }
