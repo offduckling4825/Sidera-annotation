@@ -297,7 +297,7 @@ test('SSE opens one event stream and handles mode and commands', () => {
   });
   vm.runInContext(source, context);
   context.startBridge();
-  assert.ok(eventSource && eventSource.url.endsWith('/events'));
+  assert.ok(eventSource && /^http:\/\/127\.0\.0\.1:16666\/events\?sid=/.test(eventSource.url));
   eventSource.onopen();
   eventSource.onmessage({ data: 'MODE default' });
   eventSource.onmessage({ data: 'NEXT' });
@@ -348,6 +348,28 @@ test('WebSocket is the primary channel and commands use the same socket', () => 
     'WS mode must not use HTTP /push');
   assert.ok(socket.sent.some(message => message.startsWith('EVENT ')));
   assert.ok(socket.sent.some(message => message.startsWith('COMMAND_OK')));
+});
+
+test('document identity and jump epoch are deterministic across duplicate windows', () => {
+    function info(fullName) {
+        const f = fixture();
+        const view = f.app.ActivePresentation.SlideShowWindow.View;
+        view.Slide = { SlideIndex: 3 };
+        view.GotoSlide = () => {};
+        f.app.ActivePresentation.FullName = fullName;
+        f.app.ActivePresentation.Slides = { Count: 24 };
+        const st = f.context.bridgeState();
+        return { doc: st.doc, deck: st.deck, message: f.context.bridgeStateMessage('SlideShowState', st) };
+    }
+    const first = info('/home/teacher/lesson.dps');
+    const second = info('/home/teacher/lesson.dps');
+    const other = info('/home/teacher/other.dps');
+    assert.ok(first.doc > 0 && first.deck > 0);
+    assert.equal(first.doc, second.doc);
+    assert.equal(first.deck, second.deck);
+    assert.notEqual(first.doc, other.doc);
+    assert.notEqual(first.deck, other.deck);
+    assert.match(first.message, new RegExp(` doc=${first.doc} `));
 });
 
 test('CURSOR restores the recorded presentation pointer baseline', () => {

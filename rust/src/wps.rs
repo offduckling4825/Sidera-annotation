@@ -59,10 +59,23 @@ pub enum WpsEvent {
 struct SourceState {
     pos: i32,
     click: Option<u32>,
+    deck: i32,
+    /// Stable document fingerprint reported by the add-in (`doc=`). Unlike the
+    /// per-window `deck` epoch, duplicate windows of the same document agree.
+    doc: i32,
     seen: i64,
     /// A window that contradicted the active presentation is ignored until it
     /// emits a slide-change event (proof that it is the window being presented).
     passive: bool,
+}
+
+impl SourceState {
+    fn same_document(&self, other: &Self) -> bool {
+        if self.doc > 0 && other.doc > 0 {
+            return self.doc == other.doc;
+        }
+        self.doc <= 0 && other.doc <= 0 && self.deck > 0 && self.deck == other.deck
+    }
 }
 
 pub struct WpsShared {
@@ -765,7 +778,8 @@ fn handle_line(shared: &Arc<Mutex<WpsShared>>, raw: &str) {
             };
             if attempts <= 2 {
                 if !s.queue.iter().any(|(_, _, queued)| queued == &cmd) {
-                    s.queue.push_back((now_ms(), None, cmd.clone()));
+                    let target = if cmd == "EXIT" { primary_target(&s) } else { None };
+                    s.queue.push_back((now_ms(), target, cmd.clone()));
                 }
                 s.command_not_before = now_ms() + 120;
                 wps_log(&format!("重试指令 {}（第 {} 次）", cmd, attempts));
@@ -803,6 +817,11 @@ fn handle_line(shared: &Arc<Mutex<WpsShared>>, raw: &str) {
     let sid = extract_str(line, "sid=").unwrap_or("legacy").to_string();
     let slide_event = matches!(name, "SlideShowBegin" | "SlideShowNextSlide"
         | "SlideShowNextClick" | "SlideShowOnNext" | "SlideShowOnPrevious");
+    let page = extract_num(line, "page=");
+    let total = extract_num(line, "total=");
+    let next_deck = extract_num(line, "deck=");
+    let doc = extract_num(line, "doc=");
+    let click = extract_str(line, "click=").and_then(|v| v.parse().ok());
     {
         let source = s.sources.entry(sid.clone()).or_default();
         source.seen = now;
@@ -811,16 +830,26 @@ fn handle_line(shared: &Arc<Mutex<WpsShared>>, raw: &str) {
         source.pos = pos;
         // Unlike page numbers, zero is meaningful here. Missing or negative
         // click indices mean that this add-in cannot confirm the first step.
-        source.click = extract_str(line, "click=").and_then(|v| v.parse().ok());
-        if slide_event && pos > 0 { source.passive = false; }
+        source.click = click;
+        if next_deck > 0 { source.deck = next_deck; }
+        if doc > 0 { source.doc = doc; }
     }
+    let same_document = !s.primary.is_empty() && sid != s.primary
+        && s.sources.get(&sid).zip(s.sources.get(&s.primary))
+            .is_some_and(|(source, primary)| primary.same_document(source));
     if pos > 0 {
         if s.sources.get(&sid).is_some_and(|source| source.passive) && !slide_event {
             return;
         }
         let primary_fresh = !s.primary.is_empty()
             && s.sources.get(&s.primary).is_some_and(|source| source.pos > 0 && now - source.seen <= 5000);
-        if s.primary.is_empty() || sid == s.primary || !primary_fresh || slide_event {
+        // A duplicate window of the same deck broadcasts slide callbacks with
+        // its own stale view of the show. Its deck id matches the active
+        // source, so such callbacks must not steal primary and flap the page.
+        let duplicate_of_primary = sid != s.primary && primary_fresh && same_document;
+        if s.primary.is_empty() || sid == s.primary || !primary_fresh
+            || (slide_event && !duplicate_of_primary)
+        {
             if s.primary != sid {
                 s.primary = sid.clone();
                 for (key, source) in s.sources.iter_mut() {
@@ -835,6 +864,9 @@ fn handle_line(shared: &Arc<Mutex<WpsShared>>, raw: &str) {
             // Another window is still the active source. Ignore this state but
             // leave the source eligible so a reconnected add-in can take over
             // once the old source goes stale.
+            if duplicate_of_primary {
+                if let Some(source) = s.sources.get_mut(&sid) { source.passive = true; }
+            }
             return;
         }
     } else if !s.primary.is_empty() && sid != s.primary {
@@ -852,7 +884,6 @@ fn handle_line(shared: &Arc<Mutex<WpsShared>>, raw: &str) {
     }
     s.sources.retain(|key, source| key == &sid || now - source.seen <= 15_000);
     if s.events.len() >= 64 { s.events.drain(..32); }
-    let next_deck = extract_num(line, "deck=");
     let changed_deck = name == "SlideShowState" && pos > 0 && s.real_pos > 0
         && next_deck > 0 && s.deck_epoch > 0 && next_deck != s.deck_epoch;
     let page_event = matches!(name, "SlideShowState" | "SlideShowNextSlide" | "SlideShowNextClick" | "SlideShowBegin" | "SlideShowOnNext" | "SlideShowOnPrevious");
@@ -863,8 +894,6 @@ fn handle_line(shared: &Arc<Mutex<WpsShared>>, raw: &str) {
             s.can_start = pos < 1 && extract_num(line, "ready=") == 1;
         }
         // Page fields are valid on page-change events too, not only SlideShowState.
-        let page = extract_num(line, "page=");
-        let total = extract_num(line, "total=");
         if name == "SlideShowState" || page > 0 || total > 0 {
             s.page_total = if total > 0 { total } else { -1 };
             s.page_index = if page > 0 && (total < 1 || page <= total) { page } else { -1 };
@@ -947,6 +976,12 @@ fn jump_command(cmd: &str) -> Option<(i32, i32)> {
     (page > 0 && epoch > 0 && words.next().is_none()).then_some((page, epoch))
 }
 
+/// A targetable session id for the window that owns the current
+/// presentation. Legacy add-ins have no sid and accept untargeted commands.
+fn primary_target(s: &WpsShared) -> Option<String> {
+    (!s.primary.is_empty() && s.primary != "legacy").then(|| s.primary.clone())
+}
+
 fn take_command(s: &mut WpsShared, requester: Option<&str>) -> Option<String> {
     if now_ms() < s.command_not_before { return None; }
     s.queue.retain(|(created, _, _)| now_ms() - created <= 1500);
@@ -1021,7 +1056,7 @@ fn sse_end(stream: &mut TcpStream) {
     let _ = stream.flush();
 }
 
-fn handle_sse(stream: &mut TcpStream, shared: &Arc<Mutex<WpsShared>>, shutdown: &Arc<AtomicBool>) {
+fn handle_sse(stream: &mut TcpStream, shared: &Arc<Mutex<WpsShared>>, shutdown: &Arc<AtomicBool>, sid: Option<&str>) {
     if sse_headers(stream).is_err() { return; }
     let clients = {
         let mut s = shared.lock().unwrap();
@@ -1040,7 +1075,7 @@ fn handle_sse(stream: &mut TcpStream, shared: &Arc<Mutex<WpsShared>>, shutdown: 
             let mut s = shared.lock().unwrap();
             s.connected = true;
             s.last_seen = now_ms();
-            (s.test_mode, take_command(&mut s, None))
+            (s.test_mode, take_command(&mut s, sid))
         };
         let mut wrote = false;
         if last_mode != Some(mode) {
@@ -1244,7 +1279,7 @@ fn handle_conn(stream: &mut TcpStream, shared: &Arc<Mutex<WpsShared>>, shutdown:
                 crate::bridge_http::reply(stream, 405, "text/plain", b"Method not allowed");
                 return;
             }
-            handle_sse(stream, shared, shutdown);
+            handle_sse(stream, shared, shutdown, query_sid(query));
         }
         "/hello" => {
             wps_log(&format!("加载项问候: {}", m.unwrap_or_default()));
@@ -1311,7 +1346,7 @@ impl WpsBridge {
             while !sd.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((mut st, _)) => {
-                        if active.fetch_add(1, Ordering::Relaxed) >= 8 {
+                        if active.fetch_add(1, Ordering::Relaxed) >= 32 {
                             active.fetch_sub(1, Ordering::Relaxed);
                             drop(st);
                             continue;
@@ -1410,7 +1445,10 @@ impl WpsBridge {
         }
         s.queue.retain(|(created, _, _)| now_ms() - created <= 1500);
         if s.queue.len() >= 8 { return false; }
-        s.queue.push_back((now_ms(), None, cmd.to_string()));
+        // Navigation and thumbnail exports must reach the presenting window;
+        // a read-only duplicate must not consume them and report failure.
+        let target = if start { None } else { primary_target(&s) };
+        s.queue.push_back((now_ms(), target, cmd.to_string()));
         if start { s.start_pending_until = now_ms() + 3000; }
         wps_log(&format!("入队指令 {}", cmd));
         true
@@ -1425,7 +1463,7 @@ impl WpsBridge {
             || now_ms() < s.command_failed_until {
             return false;
         }
-        let target = (!s.primary.is_empty()).then(|| s.primary.clone());
+        let target = primary_target(&s);
         s.queue.retain(|(_, _, cmd)| cmd != "EXIT");
         s.queue.push_back((now_ms(), target, "EXIT".into()));
         wps_log("入队指令 EXIT（定向到当前放映窗口）");
@@ -1448,7 +1486,8 @@ impl WpsBridge {
         // intermediate selections after a slow or temporarily blocked poll.
         s.queue.retain(|(created, _, cmd)| now_ms() - created <= 1500 && !cmd.starts_with("GOTO "));
         if s.queue.len() >= 8 { return false; }
-        s.queue.push_back((now_ms(), None, format!("GOTO {page} {epoch}")));
+        let target = primary_target(&s);
+        s.queue.push_back((now_ms(), target, format!("GOTO {page} {epoch}")));
         true
     }
 
@@ -1666,6 +1705,50 @@ mod tests {
         let state = shared.lock().unwrap();
         assert_eq!(state.real_pos, -1);
         assert!(state.events.iter().all(|event| !matches!(event, WpsEvent::SlideshowBegin(_))));
+    }
+
+    #[test]
+    fn duplicate_window_of_same_document_cannot_steal_slide_events_or_page_state() {
+        let shared = Arc::new(Mutex::new(WpsShared::default()));
+        handle_line(&shared, "EVENT SlideShowState pos=2 click=1 page=2 total=10 jump=1 deck=77 doc=4201 sid=active");
+        assert_eq!(shared.lock().unwrap().events.len(), 1);
+        shared.lock().unwrap().events.clear();
+        // A duplicate window of the same document reports its own stale page
+        // and a different deck epoch, but the stable document id matches.
+        handle_line(&shared, "EVENT SlideShowNextSlide pos=1 click=0 page=1 total=10 jump=1 deck=88 doc=4201 sid=duplicate");
+        {
+            let state = shared.lock().unwrap();
+            assert_eq!(state.real_pos, 2);
+            assert_eq!(state.page_index, 2);
+            assert_eq!(state.page_total, 10);
+            assert_eq!(state.deck_epoch, 77);
+            assert!(state.events.is_empty(), "duplicate slide callbacks must not repaint or clear pages");
+        }
+        handle_line(&shared, "EVENT SlideShowNextSlide pos=3 click=0 page=3 total=10 jump=1 deck=77 doc=4201 sid=active");
+        {
+            let state = shared.lock().unwrap();
+            assert_eq!(state.real_pos, 3);
+            assert_eq!(state.page_index, 3);
+            assert!(matches!(state.events.as_slice(), [WpsEvent::RealPos(3)]));
+        }
+    }
+
+    #[test]
+    fn navigation_thumbnail_and_jump_commands_target_the_presenting_window() {
+        let bridge = WpsBridge::from_listener(TcpListener::bind(("127.0.0.1", 0)).unwrap());
+        {
+            let mut s = bridge.shared.lock().unwrap();
+            s.connected = true; s.last_seen = now_ms();
+        }
+        handle_line(&bridge.shared, "EVENT SlideShowState pos=2 click=0 page=2 total=10 jump=1 deck=77 doc=4201 sid=active");
+        handle_line(&bridge.shared, "EVENT SlideShowState pos=2 click=0 page=2 total=10 jump=1 deck=99 doc=4202 sid=duplicate");
+        assert!(bridge.enqueue("NEXT"));
+        assert!(bridge.enqueue("THUMB 3 /tmp/x.png"));
+        assert!(bridge.enqueue_jump(5, 77));
+        for (requester, expected) in [("duplicate", None), ("active", Some("NEXT")), ("active", Some("THUMB 3 /tmp/x.png")), ("active", Some("GOTO 5 77"))] {
+            let got = { let mut s = bridge.shared.lock().unwrap(); take_command(&mut s, Some(requester)) };
+            assert_eq!(got.as_deref(), expected, "requester {requester}");
+        }
     }
 
     #[test]

@@ -70,6 +70,23 @@ function bridgeView() {
         return context ? context.window.View : null
     } catch (e) { return null }
 }
+function bridgeHash(text) {
+    var hash = 2166136261
+    for (var i = 0; i < text.length; i++) {
+        hash ^= text.charCodeAt(i)
+        hash = Math.imul ? Math.imul(hash, 16777619) : (hash * 16777619)
+    }
+    return (hash >>> 0) % 2147483646 + 1
+}
+function bridgeDocumentId(context) {
+    try {
+        var app = bridgeApplication()
+        var deck = context ? context.presentation : app && app.ActivePresentation
+        var name = deck && String(deck.FullName || deck.Name || '')
+        if (!name) return -1
+        return bridgeHash(name + '\n' + (context ? 'show' : 'edit'))
+    } catch (e) { return -1 }
+}
 var _lastShowPage = window._sideraLastShowPage || (window._sideraLastShowPage = -1)
 var _lastShowTotal = window._sideraLastShowTotal || (window._sideraLastShowTotal = -1)
 var _lastShowPageAt = window._sideraLastShowPageAt || 0
@@ -123,9 +140,10 @@ var _lastShowPos = window._sideraLastShowPos || (window._sideraLastShowPos = -1)
 var _lastShowAt = window._sideraLastShowAt || 0
 function bridgeState(allowEnd) {
     var hold = allowEnd === false
-    var st = { pos: -1, click: -1, ready: 0, page: -1, total: -1, jump: 0, deck: -1 }
+    var st = { pos: -1, click: -1, ready: 0, page: -1, total: -1, jump: 0, deck: -1, doc: -1 }
     try {
         var context = bridgeShowContext()
+        st.doc = bridgeDocumentId(context)
         var v = context ? context.window.View : null
         if (v) {
             try {
@@ -185,7 +203,7 @@ function bridgeSyncConfig() {
         BRIDGE_FULL = full
         // Force the next state push to report the new field set.
         _lastState.pos = -2; _lastState.click = -2; _lastState.page = -2
-        _lastState.total = -2; _lastState.jump = -2; _lastState.deck = -2
+        _lastState.total = -2; _lastState.jump = -2; _lastState.deck = -2; _lastState.doc = -2
         bridgePushIfChanged()
     })
 }
@@ -205,7 +223,7 @@ function bridgeJumpTarget(context, pages) {
         var key = name + '\n' + pages.total + '\n' + (context ? 'show' : 'edit')
         var identity = window._sideraDeckIdentity
         if (!identity || identity.key !== key) {
-            identity = { key: key, epoch: identity ? identity.epoch % 2147483646 + 1 : Date.now() % 2147483646 + 1 }
+            identity = { key: key, epoch: bridgeHash(key) }
             window._sideraDeckIdentity = identity
         }
         return { view: view, total: pages.total, epoch: identity.epoch }
@@ -234,6 +252,7 @@ function bridgeStateMessage(name, st, toolbar) {
     var message = 'EVENT ' + name + ' pos=' + st.pos + ' click=' + st.click + ' ready=' + st.ready
     if (st.page > 0 || st.total > 0) message += ' page=' + st.page + ' total=' + st.total
     if (st.jump === 1 && st.deck > 0) message += ' jump=1 deck=' + st.deck
+    if (st.doc > 0) message += ' doc=' + st.doc
     if (toolbar) message += ' nav=toolbar'
     // Identify this add-in instance so multiple WPS windows can be told apart.
     message += ' sid=' + encodeURIComponent(bridgeStream().id)
@@ -400,13 +419,14 @@ var BridgeSlideEvents = ['SlideShowBegin', 'SlideShowEnd', 'SlideShowNextSlide',
 // 轮询式状态上报：解决“上一页”没有后续新页号事件的问题
 // （WPS 的 Next 会补发 NextClick/NextSlide，但 Previous 常只有 OnPrevious 且带旧 pos）
 // 仅记录收到成功回复的快照；同页重载脚本时保留确认状态和在途请求。
-var _lastState = window._sideraLastState || (window._sideraLastState = { pos: -1, click: -1, ready: 0, page: -1, total: -1, jump: 0, deck: -1 });
+var _lastState = window._sideraLastState || (window._sideraLastState = { pos: -1, click: -1, ready: 0, page: -1, total: -1, jump: 0, deck: -1, doc: -1 });
 function bridgePushIfChanged(eventName, force, allowEnd) {
     try {
         if (window._sideraStateInFlight) return
         var st = bridgeState(allowEnd)
         if (force || st.pos !== _lastState.pos || st.click !== _lastState.click || st.ready !== _lastState.ready ||
-            st.page !== _lastState.page || st.total !== _lastState.total || st.jump !== _lastState.jump || st.deck !== _lastState.deck) {
+            st.page !== _lastState.page || st.total !== _lastState.total || st.jump !== _lastState.jump ||
+            st.deck !== _lastState.deck || st.doc !== _lastState.doc) {
             var message = bridgeStateMessage(eventName || 'SlideShowState', st)
             if (BRIDGE_CHANNEL === 'ws' && BRIDGE_WS && BRIDGE_WS.readyState === 1) {
                 if (bridgeSend(message)) bridgeRememberState(st)
@@ -428,6 +448,7 @@ function bridgePushIfChanged(eventName, force, allowEnd) {
                 _lastState.total = ok ? st.total : -1
                 _lastState.jump = ok ? st.jump : -1
                 _lastState.deck = ok ? st.deck : -1
+                _lastState.doc = ok ? st.doc : -1
             }
             pending.timer = setTimeout(function () {
                 finish(false)
@@ -470,6 +491,7 @@ function bridgeRememberState(st) {
     _lastState.total = st.total
     _lastState.jump = st.jump
     _lastState.deck = st.deck
+    _lastState.doc = st.doc
 }
 
 function bridgeHandleData(data) {
@@ -484,7 +506,7 @@ function bridgeHandleData(data) {
         if (full !== BRIDGE_FULL) {
             BRIDGE_FULL = full
             _lastState.pos = -2; _lastState.click = -2; _lastState.page = -2
-            _lastState.total = -2; _lastState.jump = -2; _lastState.deck = -2
+            _lastState.total = -2; _lastState.jump = -2; _lastState.deck = -2; _lastState.doc = -2
         }
         bridgePushIfChanged('SlideShowState', true)
         return
@@ -591,7 +613,7 @@ function bridgeStartSse() {
         return
     }
     try {
-        var es = new EventSource(BRIDGE_URL + '/events')
+        var es = new EventSource(BRIDGE_URL + '/events?sid=' + encodeURIComponent(bridgeStream().id))
         BRIDGE_SSE = es
         var opened = false
         var failTimer = setTimeout(function () {
