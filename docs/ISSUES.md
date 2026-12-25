@@ -2,7 +2,7 @@
 
 [项目结构](PROJECT_ANALYSIS.md) · [测试环境](TEST_ENVIRONMENT.md) · [重构计划](REFACTOR_PLAN.md) · [审查记录](audit/README.md)
 
-S01–S28 沿用[早期复查](audit/REVIEW_2026-10-24.md)的编号，便于追踪同一问题。下表对应 3.3 stable.1 及其后的源码改动。**代码修复**表示相应路径已有修正与测试依据，**待实机**表示还缺目标桌面、应用或硬件的验证，**开放**表示仍有工程问题。具体测试结果应连同当时的版本和环境阅读。
+S01–S28 沿用[早期复查](audit/REVIEW_2026-10-24.md)的编号，便于追踪同一问题。下表对应 3.3 stable.2 及其后的源码改动。**代码修复**表示相应路径已有修正与测试依据，**待实机**表示还缺目标桌面、应用或硬件的验证，**开放**表示仍有工程问题。具体测试结果应连同当时的版本和环境阅读。
 
 > [!NOTE]
 > 正式版已修复 RC1 连续翻页时丢失旧页索引的问题，默认开启「页面预览缓存」。[S05](#s05--页缓存静默丢失与容量差异) 保留旧版复现记录，方便回归测试。发布前还需核对 [S27 的版本校验问题](#s27--ci文档与元数据)。
@@ -170,7 +170,7 @@ Rust 汇总各份页缓存的内存用量，保留少量原始位图以减少翻
 
 [常规 CI](../.github/workflows/ci.yml)在向 `main` 提交 PR 和推送到 `main` 时运行，覆盖 Linux Rust、C++、加载项、GNOME 模块和 Markdown。Windows 构建、真实触屏和发行包需另行验证。
 
-[双架构工作流](../.github/workflows/release.yml)、[ARM64 补包工作流](../.github/workflows/release-arm64.yml)和[元数据脚本](../tools/release_metadata.py)均接受 `v3.3-Electro-stable.1`。此前关于拒绝 3.3 标签的记录适用于旧脚本。
+[双架构工作流](../.github/workflows/release.yml)、[ARM64 补包工作流](../.github/workflows/release-arm64.yml)和[元数据脚本](../tools/release_metadata.py)均接受 `v3.3-Electro-stable.2`。此前关于拒绝 3.3 标签的记录适用于旧脚本。
 
 仍需注意两处 `docker run` 没有显式传入运行器计算出的 `SIDERA_VERSION`。构建标签与[打包脚本](../rust/build_deb.sh)的默认版本不同时，可能在复制附件或校验包内版本时失败。补建前请[核对两个源码提交和包内字段](releases/ARM64.md#运行前先核对标签)，保留原标签和原始校验值。
 

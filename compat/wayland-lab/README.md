@@ -16,7 +16,7 @@
 
 ## 对照两种显示路径
 
-从 stable.1 起，layer-shell 默认用 CPU 上屏。记录实际渲染后端、缩放和显示输出。若要测试实验性 GPU，再按[渲染设置](../../docs/SETTINGS_DESIGN.md#页面预览缓存与渲染)单独启动一次。GNOME 原生入口使用[独立扩展](../gnome-extension/README.md)。
+3.3 stable.2 起 layer-shell 恢复默认 GPU 上屏（OpenGL 优先，其次 Vulkan）；可用「渲染兼容模式」切换到 CPU。记录实际渲染后端、缩放和显示输出，详见[渲染设置](../../docs/SETTINGS_DESIGN.md#页面预览缓存与渲染)。GNOME 原生入口使用[独立扩展](../gnome-extension/README.md)。
 
 在两条路径各写一笔，进入白板，检查上下拖动条、画笔和橡皮光标。按 `Alt+F4` 后应回到原页，并可撤销先前的笔迹。XWayland 下另记桌面环境是否截获快捷键。
 

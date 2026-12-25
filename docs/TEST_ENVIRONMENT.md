@@ -13,7 +13,7 @@
 | 原生 Wayland | 私有 Sway 检查 layer-shell 缓冲生命周期。[测试桌面](../compat/wayland-lab/README.md)另有完整应用检查 | 具体合成器上的穿透、翻页、截图与剪贴板 |
 | GNOME Wayland | [扩展元数据](../compat/gnome-extension/metadata.json)声明 GNOME 46–50。Node 测试覆盖部分扩展逻辑 | 对应 Shell 版本的加载、启动、拖动及缩放。旧虚拟机记录仅涉及当时的 GNOME 50.1 与旧扩展 |
 | WPS 演示 | [加载项](../wps-addin/README.md)有脚本、登记和状态同步测试 | 所用 WPS 版本的放映、缩略图导出、窗口切换与断线恢复 |
-| Debian 系 amd64 / arm64 | [安装说明](../README.md#安装与开始使用)列出 3.3 stable.1 两个 DEB 的校验值及依赖 | 目标发行版升级、启动、自启与恢复。历史麒麟教室套件另见[专用离线工具](../tools/usb-kit/README.md) |
+| Debian 系 amd64 / arm64 | [安装说明](../README.md#安装与开始使用)列出 3.3 stable.2 两个 DEB 的校验值及依赖 | 目标发行版升级、启动、自启与恢复。历史麒麟教室套件另见[专用离线工具](../tools/usb-kit/README.md) |
 | Windows x64 | [Windows 工作区](../windows/README.md)有独立构建和打包入口 | 在 Windows 上核对 D3D12 合成、CPU 回退、DPI、穿透、触摸、托盘与 WPS。Linux CI 未覆盖该平台的实机操作 |
 
 <details>
@@ -140,7 +140,7 @@ python3 tools/run_isolated.py --timeout 180 -- \
 
 1. **本机打包。** [Rust DEB 脚本](../rust/build_deb.sh)依次查找 `rust/target/container-<架构>/<目标三元组>/release/sidera`、`rust/target/container-<架构>/release/sidera`、`rust/target/release/sidera`。ARM64 目录名用 `aarch64`。检查脚本打印的输入路径，防止打入早期容器产物。
 2. **交叉构建。** [容器脚本](../rust/build_container.sh)使用外部 `amd64-sysroot/`、匹配版本的 x86_64 Rust 工具链与 bubblewrap。ARM64 还需要 `aarch64-sysroot/`，并先运行 `rustup target add --toolchain 1.93.1 aarch64-unknown-linux-gnu`。交叉产物位于 `rust/target/container-aarch64/aarch64-unknown-linux-gnu/release/`。请记录两个 sysroot 的来源、版本和校验值。
-3. **实际依赖。** [依赖脚本](../tools/deb_dependencies.py)检查 ELF 并使用 dpkg-shlibdeps 计算动态依赖，另加 WPS 登记所需的 Python 3。主机缺少库清单时可能退回固定声明。3.3 stable.1 发布的两个 DEB 都将 Python 3 列在推荐依赖里。核对打包日志时也请检查成品的 `Depends` 和 `Recommends` 字段。仅修改 control 中的版本无法降低二进制所需的系统库版本。
+3. **实际依赖。** [依赖脚本](../tools/deb_dependencies.py)检查 ELF 并使用 dpkg-shlibdeps 计算动态依赖，另加 WPS 登记所需的 Python 3。主机缺少库清单时可能退回固定声明。3.3 stable.2 发布的两个 DEB 都将 Python 3 列在推荐依赖里。核对打包日志时也请检查成品的 `Depends` 和 `Recommends` 字段。仅修改 control 中的版本无法降低二进制所需的系统库版本。
 4. **发布核对。** [双架构工作流](../.github/workflows/release.yml)在原生运行器上执行检查，在 `ubuntu:20.04` 容器内编译和打包。[元数据脚本](../tools/release_metadata.py)支持 3.3 标签，并检查 ELF 所需的最高 GLIBC 符号版本，默认上限为 2.31。补建旧标签前，按 [S27](ISSUES.md#s27--ci文档与元数据) 核对容器内的版本来源。
 
 例如，在已构建对应架构 release 程序的 amd64 测试机上，可以加本地后缀打包并只读核对。
@@ -149,7 +149,7 @@ python3 tools/run_isolated.py --timeout 180 -- \
 (
   set -eu
   cd rust
-  version=3.3-Electro-stable.1+local1
+  version=3.3-Electro-stable.2+local1
   SIDERA_VERSION="$version" bash build_deb.sh amd64
   pkg="dist/sidera_${version}_amd64.deb"
   dpkg-deb -f "$pkg" Architecture Version Depends

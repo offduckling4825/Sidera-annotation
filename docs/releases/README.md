@@ -4,6 +4,20 @@
 
 选安装包时，先看 [README 的系统与架构表](../../README.md#安装与开始使用)。要查某次发行到底包含哪些文件，请打开[Sidera 发布页](https://github.com/offduckling4825/Sidera-annotation/releases)，按完整标签核对附件。仓库中只为部分版本单独保存了发布说明。
 
+## 3.3 Electro stable.2
+
+[发行页](https://github.com/offduckling4825/Sidera-annotation/releases/tag/v3.3-Electro-stable.2) · [安装包和 DEB 校验值](../../README.md#安装与开始使用) · [Windows ZIP 校验值](../../windows/README.md#当前状态) · [功能变化](../../CHANGELOG.md)
+
+2026-12-25 的 `v3.3-Electro-stable.2` 汇总 stable.1 之后的课堂工具栏、白板撤销、桌面快捷方式、GPU 默认渲染、设置页显卡信息和多 WPS 窗口修复。附件包括 Linux 双架构各三种格式，以及 Windows x64 的 ZIP。
+
+| 来源 | 版本或文件名示例 |
+| --- | --- |
+| Cargo | `3.3.0-Electro-stable.2` |
+| DEB | `sidera_3.3-Electro-stable.2_arm64.deb` |
+| RPM | `sidera-3.3-Electro.stable.2.aarch64.rpm` |
+| Arch | `sidera-3.3_electro_stable.2-1-aarch64.pkg.tar.zst` |
+| Windows | `sidera-windows-x64.zip`，不同标签下文件名相同 |
+
 ## 3.3 Electro stable.1
 
 [发行页](https://github.com/offduckling4825/Sidera-annotation/releases/tag/v3.3-Electro-stable.1) · [安装包和 DEB 校验值](../../README.md#安装与开始使用) · [Windows ZIP 校验值](../../windows/README.md#当前状态) · [功能变化](../../CHANGELOG.md)

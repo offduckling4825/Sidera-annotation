@@ -6,7 +6,7 @@
 
 ## 安装前
 
-[3.3 stable.1](https://github.com/offduckling4825/Sidera-annotation/releases/tag/v3.3-Electro-stable.1) 提供 x86-64 和 ARM64 安装包。先用授课账号登录桌面，打开终端核对发行版、架构、系统库和会话类型。
+[3.3 stable.2](https://github.com/offduckling4825/Sidera-annotation/releases/tag/v3.3-Electro-stable.2) 提供 x86-64 和 ARM64 安装包。先用授课账号登录桌面，打开终端核对发行版、架构、系统库和会话类型。
 
 ```sh
 cat /etc/os-release
@@ -20,7 +20,7 @@ printf '%s / %s\n' "$XDG_CURRENT_DESKTOP" "$XDG_SESSION_TYPE"
 - 旧 C++ 版和 Rust 版使用同一个 `sidera` 包名。更新前保留可回退的旧安装包，备份授课账号的配置和需要留存的批注。
 - [学校 U 盘工具](tools/usb-kit/README.md)适配指定的旧 ARM64 / X11 套件，有独立配置和恢复流程。部署首页所列版本时，离线机器要另行准备匹配发行版的安装包和依赖。
 
-本指南同时列出[当前源码新增的操作](CHANGELOG.md#未发布)。使用 stable.1 安装包时，请从应用菜单启动，按实际版本核对设置项。
+本指南同时列出 [3.3 stable.2 的改动](CHANGELOG.md#stable2)。使用 stable.2 安装包时，请从应用菜单启动，按实际版本核对设置项。
 
 ## 桌面配置
 

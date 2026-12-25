@@ -4,7 +4,7 @@
 
 本指南介绍 Sidera `main` 分支的 Rust 实现。先在「设置 → 关于」核对版本。下载的安装包、正在阅读的分支和教室里实际运行的版本可能不同。
 
-[3.3 stable.1 的发行记录](releases/README.md#33-electro-stable1)列出安装包、标签与校验值。核对桌面快捷方式、启动位置或开发者选项时，请先看[未发布改动](../CHANGELOG.md#未发布)。
+[3.3 stable.2 的发行记录](releases/README.md#33-electro-stable2)列出安装包、标签与校验值。核对桌面快捷方式、启动位置或开发者选项时，请看[3.3 stable.2 更新记录](../CHANGELOG.md#stable2)。
 
 ## 上课与部署
 
