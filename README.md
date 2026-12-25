@@ -198,11 +198,11 @@ sudo pacman -U ./sidera-3.3_electro_stable.1-1-x86_64.pkg.tar.zst
 在「设置 → 常规」里可以调整**页面预览缓存**。3.3 正式版默认开启，当前页前后各保留 3 页原图，可改为 1–5 页。找不到页数设置时，点面板底部的右箭头。关闭缓存后仍可预览选中页。旧版 v3 配置升级时会重新开启缓存，升级后可以手动关闭。
 
 <details>
-<summary>查看「常规」里的页面预览缓存和渲染兼容模式</summary>
+<summary>查看「常规」里的页面预览缓存、显卡渲染和渲染兼容模式</summary>
 
 ![深色常规设置，页面预览缓存开启，渲染兼容模式关闭](docs/assets/readme/3.3-stable/general.png)
 
-X11 默认先试 OpenGL，再试 Vulkan。原生 Wayland 的 layer-shell 路径默认由 CPU 上屏，Windows 优先使用 D3D12 和 DirectComposition。遇到黑屏或显示异常时，可打开「渲染兼容模式」并重启星罗。详见[各后端的渲染设置](docs/SETTINGS_DESIGN.md#页面预览缓存与渲染)。
+X11 与原生 Wayland 的 layer-shell 路径默认优先使用显卡渲染（OpenGL 优先，其次 Vulkan），Windows 优先使用 D3D12 和 DirectComposition；「设置 → 常规」会显示当前显卡渲染后端。遇到黑屏或显示异常时，可打开「渲染兼容模式」并重启星罗。详见[各后端的渲染设置](docs/SETTINGS_DESIGN.md#页面预览缓存与渲染)。
 
 </details>
 

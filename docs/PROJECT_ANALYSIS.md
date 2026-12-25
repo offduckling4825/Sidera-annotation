@@ -49,7 +49,7 @@ flowchart LR
 
 ### 绘制路径
 
-[共享绘制逻辑](../rust/src/lib.rs)用 tiny-skia 将更新区域内的笔迹和界面绘成一张位图。启用 GPU 时，wgpu 合成该位图并绘制白板背景、网格和圆锥曲线。X11 自动选择时先尝试 OpenGL，再尝试 Vulkan。[layer-shell](../rust/src/wayland_session.rs) 默认使用 CPU 上屏，实验性 GPU 需显式启用。Windows 使用 D3D12 和 DirectComposition。GNOME 扩展有单独的显示路径。GPU 初始化失败时使用 CPU，开启「渲染兼容模式」并重启也能切换到 CPU。
+[共享绘制逻辑](../rust/src/lib.rs)用 tiny-skia 将更新区域内的笔迹和界面绘成一张位图。启用 GPU 时，wgpu 合成该位图并绘制白板背景、网格和圆锥曲线。X11 与 [layer-shell](../rust/src/wayland_session.rs) 默认先尝试 OpenGL，再尝试 Vulkan，设置页显示当前显卡渲染后端；Windows 使用 D3D12 和 DirectComposition。GNOME 扩展有单独的显示路径。GPU 初始化失败时使用 CPU，开启「渲染兼容模式」并重启也能切换到 CPU。
 
 从 stable.1 开始，空白白板没有网格。添加坐标系或曲线后，GPU 路径由着色器绘制网格和曲线。拖动图形时仅更新受影响的界面区域。复核时请记录具体构建和图形后端。
 

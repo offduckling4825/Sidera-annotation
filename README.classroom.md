@@ -39,7 +39,7 @@ printf '%s / %s\n' "$XDG_CURRENT_DESKTOP" "$XDG_SESSION_TYPE"
 
 GNOME 扩展安装器和 Linux 版 WPS 加载项登记脚本都需要 Python 3。在共用电脑上，请先核对[输入设备权限与缓存位置](SECURITY.md#权限与已知边界)。
 
-X11 默认先尝试 OpenGL，再尝试 Vulkan。stable.1 起，使用 layer-shell 的 Wayland 桌面默认由 CPU 上屏。投影时若出现黑屏、闪烁或笔迹不刷新，先保存批注，在「设置 → 常规」打开「渲染兼容模式」，重启星罗后用 CPU 复测。这个开关只改变渲染方式。应用菜单中的「Sidera（兼容模式）」则会切换到 X11 或 XWayland。请勿为排障直接替换系统图形库。
+当前源码在 X11 和使用 layer-shell 的 Wayland 上默认优先尝试显卡渲染（OpenGL 优先，其次 Vulkan），「设置 → 常规」会显示当前显卡渲染后端。投影时若出现黑屏、闪烁或笔迹不刷新，先保存批注，在「设置 → 常规」打开「渲染兼容模式」，重启星罗后用 CPU 复测。这个开关只改变渲染方式。应用菜单中的「Sidera（兼容模式）」则会切换到 X11 或 XWayland。请勿为排障直接替换系统图形库。
 
 ## WPS 联动
 

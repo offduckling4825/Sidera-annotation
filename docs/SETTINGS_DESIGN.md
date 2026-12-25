@@ -40,7 +40,7 @@
 
 这两项都在「设置 → 常规」。启用**页面预览缓存**后，星罗会保留邻近页的原始位图，还会在 WPS 选页框打开时预取相邻页的缩略图。内存紧张时，可以减少前后页数或关闭缓存。关闭后仍能查看白板和所选放映页的预览。RC1 中连续翻页后旧页笔迹丢失的问题已修复，详见 [S05](ISSUES.md#s05--页缓存静默丢失与容量差异)。
 
-**渲染兼容模式**默认关闭。X11 优先尝试 GPU，Windows 使用 D3D12。原生 Wayland 的 layer-shell 路径默认由 CPU 上屏。需要对比 GPU 时，先退出星罗，再在支持 layer-shell 的会话运行 `SIDERA_WAYLAND_GPU=1 sidera`。复测默认路径时去掉该环境变量。出现黑屏、闪烁等显示问题时，可开启兼容模式并重启星罗，用 CPU 绘制。若系统同时检测到 OpenGL 和 Vulkan，还会显示「渲染后端」，可选自动、OpenGL 或 Vulkan。X11 自动模式优先尝试 OpenGL。
+**渲染兼容模式**默认关闭，此时 X11 与原生 Wayland 的 layer-shell 路径优先尝试显卡渲染（OpenGL 优先，其次 Vulkan），Windows 使用 D3D12。设置页「显卡渲染」一行显示当前实际使用的后端与显卡名称（如 `wgpu/OpenGL · …`）；GPU 不可用时回退为 `CPU（tiny-skia）`。出现黑屏、闪烁等显示问题时，可开启兼容模式并重启星罗，用 CPU 绘制。若系统同时检测到 OpenGL 和 Vulkan，还会显示「渲染后端」，可选自动、OpenGL 或 Vulkan。
 
 ### 实验性功能
 
