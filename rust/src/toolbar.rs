@@ -9,6 +9,9 @@ const PAGE_OPEN_DELAY: Duration = Duration::from_millis(600);
 const PAGE_CLOSE_DELAY: Duration = Duration::from_millis(900);
 
 const PRESENTATION_IDLE: Duration = Duration::from_secs(6);
+const CONTENT_IDLE: Duration = Duration::from_millis(1200);
+// Briefly preserve the current paint when the reporting channel goes silent.
+const LAYOUT_GRACE: Duration = Duration::from_millis(480);
 const FADE_DURATION: Duration = Duration::from_millis(300);
 const IDLE_ALPHA: u8 = 115; // 45%: still readable on a projected slide.
 
@@ -32,33 +35,145 @@ impl ScreenshotFeedback {
     }
 }
 
-pub(crate) struct PresentationFade {
-    idle_since: Option<Instant>,
-    alpha: u8,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Coverage { Clear, Covered, Unknown }
+
+#[derive(Clone, Copy)]
+pub(crate) enum SlideCoverage {
+    Pending(i32),
+    // A step includes automatic visibility changes within the same WPS click.
+    Ready(i32, i32, [Coverage; 2]),
 }
 
-impl Default for PresentationFade {
-    fn default() -> Self { Self { idle_since: None, alpha: 255 } }
+#[derive(Default)]
+pub(crate) struct PresentationFade {
+    rails: [RailFade; 2],
+    last_layout: Option<Instant>,
+    position: Option<i32>,
+    last_step: Option<(i32, [Coverage; 2])>,
 }
 
 impl PresentationFade {
-    pub(crate) fn opacity(&self) -> f32 { f32::from(self.alpha) / 255.0 }
+    pub(crate) fn opacity(&self, right: bool) -> f32 {
+        f32::from(self.rails[usize::from(right)].alpha) / 255.0
+    }
 
-    /// True only while the 300 ms fade is actually moving.
-    pub(crate) fn animating(&self) -> bool { self.alpha != 255 && self.alpha != IDLE_ALPHA }
+    pub(crate) fn animating(&self) -> bool {
+        self.rails.iter().any(|r| r.restoring.is_some() || (r.alpha != 255 && r.alpha != IDLE_ALPHA))
+    }
+
+    pub(crate) fn wake(&mut self, right: bool) -> bool {
+        self.rails[usize::from(right)].reset()
+    }
 
     pub(crate) fn reset(&mut self) -> bool {
+        self.last_layout = None;
+        self.position = None;
+        self.last_step = None;
+        self.wake(false) | self.wake(true)
+    }
+
+    /// Only a change of animation step can make an entrance or exit on this slide.
+    /// Moving the toolbar and repeated reports retain the ordinary idle rules.
+    pub(crate) fn advance(&mut self, slide: Option<SlideCoverage>,
+        held: [bool; 2], now: Instant) -> [bool; 2] {
+        let mut before_step = None;
+        let (sides, cut) = match slide {
+            Some(SlideCoverage::Ready(pos, step, sides)) => {
+                self.last_layout = Some(now);
+                let changed = self.position.replace(pos).is_some_and(|old| old != pos);
+                if let Some((old, previous)) = self.last_step.replace((step, sides)) {
+                    if !changed && old >= 0 && step >= 0 && step != old {
+                        before_step = Some(previous);
+                    }
+                }
+                (Some(sides), changed)
+            }
+            Some(SlideCoverage::Pending(pos)) => {
+                // An animation can outlast LAYOUT_GRACE. Compare the last
+                // confirmed step with the next one, skipping pending frames.
+                self.position.get_or_insert(pos);
+                (None, false)
+            }
+            None => {
+                let recent = self.last_layout.is_some_and(|at| now.saturating_duration_since(at) < LAYOUT_GRACE);
+                if !recent { self.last_step = None; }
+                let fallback = (!recent).then_some([Coverage::Unknown; 2]);
+                (fallback, false)
+            }
+        };
+        [0, 1].map(|i| {
+            let rail = &mut self.rails[i];
+            if held[i] { return rail.reset(); }
+            let Some(sides) = sides else { return false; };
+            let previous = before_step.map(|s| s[i]);
+            match sides[i] {
+                Coverage::Covered if cut || previous == Some(Coverage::Clear) => rail.cut_to_idle(),
+                Coverage::Covered => rail.fade(CONTENT_IDLE, now),
+                Coverage::Clear if !cut && (previous == Some(Coverage::Covered)
+                    || rail.restoring.is_some()) => rail.restore(now),
+                // Timed mode has no layout. Smart mode uses the same delay
+                // only on the side for which WPS could not determine coverage.
+                Coverage::Unknown => rail.fade(PRESENTATION_IDLE, now),
+                _ => rail.reset(),
+            }
+        })
+    }
+}
+
+struct RailFade {
+    idle_since: Option<Instant>,
+    delay: Duration,
+    alpha: u8,
+    restoring: Option<Transition>,
+}
+
+impl Default for RailFade {
+    fn default() -> Self { Self { idle_since: None, delay: Duration::ZERO, alpha: 255, restoring: None } }
+}
+
+impl RailFade {
+    fn cut_to_idle(&mut self) -> bool {
         self.idle_since = None;
+        self.restoring = None;
+        self.delay = CONTENT_IDLE;
+        std::mem::replace(&mut self.alpha, IDLE_ALPHA) != IDLE_ALPHA
+    }
+
+    fn reset(&mut self) -> bool {
+        self.idle_since = None;
+        self.restoring = None;
         std::mem::replace(&mut self.alpha, 255) != 255
     }
 
+    fn restore(&mut self, now: Instant) -> bool {
+        if self.alpha == 255 { return self.reset(); }
+        self.idle_since = None;
+        let motion = self.restoring.get_or_insert(Transition {
+            started: now, from: f32::from(self.alpha),
+        });
+        let t = now.saturating_duration_since(motion.started).as_secs_f32() / FADE_DURATION.as_secs_f32();
+        if t >= 1.0 { return self.reset(); }
+        let eased = t * t * (3.0 - 2.0 * t);
+        let alpha = (motion.from + (255.0 - motion.from) * eased).round() as u8;
+        std::mem::replace(&mut self.alpha, alpha) != alpha
+    }
+
     /// Returns true only on a frame that actually changes the displayed alpha.
-    pub(crate) fn advance_at(&mut self, eligible: bool, now: Instant) -> bool {
-        if !eligible { return self.reset(); }
+    fn fade(&mut self, delay: Duration, now: Instant) -> bool {
+        if delay != self.delay || self.restoring.is_some() {
+            self.delay = delay;
+            // A fallback or a manual layout change interrupts a pending restore.
+            if delay == PRESENTATION_IDLE || self.restoring.is_some() {
+                let changed = self.reset();
+                self.idle_since = Some(now);
+                return changed;
+            }
+        }
         if self.alpha == IDLE_ALPHA { return false; }
         let elapsed = now.saturating_duration_since(*self.idle_since.get_or_insert(now));
-        if elapsed <= PRESENTATION_IDLE { return false; }
-        let t = ((elapsed - PRESENTATION_IDLE).as_secs_f32() / FADE_DURATION.as_secs_f32()).min(1.0);
+        if elapsed <= delay { return false; }
+        let t = ((elapsed - delay).as_secs_f32() / FADE_DURATION.as_secs_f32()).min(1.0);
         let eased = t * t * (3.0 - 2.0 * t);
         let alpha = (255.0 - f32::from(255 - IDLE_ALPHA) * eased).round() as u8;
         std::mem::replace(&mut self.alpha, alpha) != alpha
@@ -386,21 +501,22 @@ mod tests {
     #[test]
     fn presentation_fade_waits_six_seconds_and_only_repaints_changed_frames() {
         let mut fade = PresentationFade::default();
+        let tick = |fade: &mut PresentationFade, now| fade.advance(None, [false; 2], now);
         let start = Instant::now();
-        assert!(!fade.advance_at(true, start));
-        assert!(!fade.advance_at(true, start + Duration::from_secs(6)));
-        assert_eq!(fade.alpha, 255);
-        assert!(fade.advance_at(true, start + Duration::from_millis(6150)));
-        assert_eq!(fade.alpha, 185);
+        assert_eq!(tick(&mut fade, start), [false; 2]);
+        assert_eq!(tick(&mut fade, start + Duration::from_secs(6)), [false; 2]);
+        assert_eq!(fade.opacity(false), 1.0);
+        assert_eq!(tick(&mut fade, start + Duration::from_millis(6150)), [true; 2]);
+        assert_eq!(fade.opacity(false), 185.0 / 255.0);
         assert!(fade.reset());
         let again = start + Duration::from_secs(20);
-        assert!(!fade.advance_at(true, again));
-        assert!(!fade.advance_at(true, again + Duration::from_secs(6)));
-        assert!(fade.advance_at(true, again + Duration::from_millis(6300)));
-        assert_eq!(fade.alpha, 115);
-        assert!(!fade.advance_at(true, again + Duration::from_secs(300)));
-        assert!(fade.advance_at(false, again + Duration::from_secs(301)));
-        assert_eq!(fade.alpha, 255);
+        assert_eq!(tick(&mut fade, again), [false; 2]);
+        assert_eq!(tick(&mut fade, again + Duration::from_secs(6)), [false; 2]);
+        assert_eq!(tick(&mut fade, again + Duration::from_millis(6300)), [true; 2]);
+        assert_eq!(fade.opacity(true), 115.0 / 255.0);
+        assert_eq!(tick(&mut fade, again + Duration::from_secs(300)), [false; 2]);
+        assert!(fade.reset());
+        assert_eq!(fade.opacity(true), 1.0);
     }
 
     #[test]

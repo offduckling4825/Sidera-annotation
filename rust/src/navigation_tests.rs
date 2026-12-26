@@ -232,6 +232,134 @@ fn linked_navigation_queues_wps_commands_and_waits_for_real_page_state() {
 }
 
 #[test]
+fn blank_wps_turn_keeps_feedback_and_page_labels_off_the_canvas() {
+    for mode in [0, 1, 2] {
+        let (rt, mut app, mut ip) = ui_fixture();
+        app.set_tool_mode(mode);
+        app.drawing_tools.settle();
+        app.wps_connected = true;
+        app.wps_real_pos = 1;
+        app.wps_page_index = 1;
+        app.wps_page_total = 4;
+        let bridge = WpsBridge::from_listener(std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap());
+        {
+            let mut s = bridge.shared.lock().unwrap();
+            s.connected = true; s.last_seen = now_ms(); s.real_pos = 1;
+            s.test_mode = true; s.page_index = 1; s.page_total = 4;
+        }
+        let mut timers = Timers::new();
+        let no_canvas = || assert!(merge_redraw_regions(rt.dirty.borrow().clone())
+            .iter().all(|r| !r.contains(640, 450)), "unexpected canvas repaint in mode {mode}");
+        let button = ui::control_rect(&app, ui::Control::Sidebar(Btn::Next, true)).unwrap();
+        let (x,y) = (button.x + button.w/2, button.y + button.h/2);
+        let original = app.canvas.data().as_ptr();
+        rt.begin_batch();
+        on_press(&rt, &mut app, &mut ip, Some(&bridge), x, y, 1);
+        on_release(&rt, &mut app, &mut ip, Some(&bridge), x, y, 1);
+        assert!(rt.dirty.borrow().iter().any(|r| r.contains(x,y)));
+        assert_eq!(bridge.shared.lock().unwrap().queue.front().unwrap().2, "NEXT");
+        assert_eq!(app.current_slide, 1);
+        no_canvas();
+        for (pos, event) in [(2, WpsEvent::ToolbarPos(2)), (3, WpsEvent::RealPos(3))] {
+            {
+                let mut s = bridge.shared.lock().unwrap();
+                s.real_pos = pos; s.page_index = pos; s.last_seen = now_ms();
+            }
+            rt.begin_batch();
+            let update = WpsUpdate { connected: true, events: vec![event] };
+            tick_shared(&rt, &mut app, &mut ip, Some(&bridge), &update, &mut timers, false);
+            assert_eq!(app.current_slide, pos);
+            assert_eq!(app.canvas.data().as_ptr(), original);
+            for right in [false,true] {
+                let page = ui::sidebar_page_rect(&app, right);
+                assert!(rt.dirty.borrow().iter().any(|r| r.contains(page.x+page.w/2,page.y+page.h/2)));
+            }
+            no_canvas();
+        }
+    }
+}
+
+#[test]
+fn page_damage_follows_ink_and_preserves_the_cleared_pages_actions() {
+    let (rt, mut app, _) = fixture(true);
+    app.configure_geometry(1280, 900, 1.0);
+    app.set_tool_mode(1);
+    app.drawing_tools.settle();
+    let canvas_dirty = || rt.dirty.borrow().iter().any(|r| r.contains(640,450));
+    paint::stroke_tapered(&mut app, (500,450), (800,450), 6, 6);
+    rt.begin_batch();
+    go_next(&rt, &mut app, None);
+    assert!(canvas_dirty() && !app.page_has_ink);
+    rt.begin_batch();
+    go_prev(&rt, &mut app, None);
+    assert!(canvas_dirty() && app.page_has_ink);
+    assert_ne!(app.canvas.pixel(640,450).unwrap().alpha(), 0);
+    app.remember_before_clear();
+    app.clear_current_strokes();
+    app.eraser_popup_visible = true;
+    for next in [true,false] {
+        rt.begin_batch();
+        if next { go_next(&rt, &mut app, None); } else { go_prev(&rt, &mut app, None); }
+        assert_eq!(app.can_restore_cleared(), !next);
+        assert!(!canvas_dirty());
+        for right in [false,true] {
+            assert!(rt.dirty.borrow().contains(&ui::drawing_actions_rect(&app, right).with_paint_margin()));
+        }
+        assert!(rt.dirty.borrow().contains(&ui::eraser_popup_rect(&app).with_paint_margin()));
+    }
+    assert!(app.restore_cleared());
+    assert_ne!(app.canvas.pixel(640,450).unwrap().alpha(), 0);
+}
+
+#[test]
+fn removing_the_last_mark_before_a_turn_does_not_cache_an_empty_image() {
+    for undo in [false, true] {
+        let (rt, mut app, _) = fixture(true);
+        app.configure_geometry(1280,900,1.0);
+        app.set_tool_mode(1);
+        app.drawing_tools.settle();
+        app.begin_undo();
+        paint::stroke_segment(&mut app, (100,100), (130,100), false, 3);
+        if undo { app.undo_last(); }
+        else { paint::stroke_segment(&mut app, (90,100), (140,100), true, 20); }
+        rt.begin_batch();
+        go_next(&rt, &mut app, None);
+        go_prev(&rt, &mut app, None);
+        assert!(!app.page_has_ink && !app.can_undo());
+        assert!(!rt.dirty.borrow().iter().any(|r| r.contains(640,450)));
+    }
+}
+
+#[test]
+fn empty_board_turn_updates_page_labels_and_wrap_notice_only() {
+    let (rt, mut app, mut ip) = ui_fixture();
+    app.toggle_whiteboard();
+    app.drawing_tools.settle();
+    rt.begin_batch();
+    go_next(&rt, &mut app, None);
+    for right in [false, true] {
+        assert!(rt.dirty.borrow().contains(&ui::sidebar_page_rect(&app, right)));
+    }
+    assert!(!rt.dirty.borrow().iter().any(|r| r.contains(640, 450)));
+
+    app.switch_page(app::CACHE_BOARD);
+    let notice = ui::board_wrap_rect(&app);
+    rt.begin_batch();
+    go_next(&rt, &mut app, None);
+    assert_eq!(app.current_slide, 1);
+    assert!(rt.dirty.borrow().contains(&notice));
+    assert!(!rt.dirty.borrow().iter().any(|r| r.contains(640, 200)));
+
+    rt.begin_batch();
+    app.wb_limit_msg_until = 1;
+    let update = WpsUpdate { connected: false, events: vec![] };
+    tick_shared(&rt, &mut app, &mut ip, None, &update, &mut Timers::new(), false);
+    assert_eq!(app.wb_limit_msg_until, 0);
+    assert!(rt.dirty.borrow().contains(&notice));
+    assert!(!rt.dirty.borrow().iter().any(|r| r.contains(640, 200)));
+}
+
+#[test]
 fn whiteboard_pages_remain_local() {
     let (rt, mut app, keys) = fixture(false);
     app.whiteboard = true;
@@ -742,7 +870,7 @@ fn toolbar_fade_only_runs_during_a_foreground_presentation() {
     let (rt, mut app, _) = fixture_with_foreground(true, Some(true));
     let backend = rt.backend.as_any().downcast_ref::<TestBackend>().unwrap();
     let bridge = WpsBridge::from_listener(std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap());
-    app.fade_toolbar_during_show = true;
+    app.toolbar_fade = ToolbarFade::Timed;
     for (connected, slide, fullscreen, focus, should_fade) in [
         (true, 2, false, Some(true), true),
         (true, 2, false, None, true), // Native Wayland can rely on the add-in.
@@ -761,10 +889,10 @@ fn toolbar_fade_only_runs_during_a_foreground_presentation() {
             state.last_seen = now_ms();
         }
         app.presentation_fade.reset();
-        app.presentation_fade.advance_at(true, Instant::now() - Duration::from_secs(7));
+        app.presentation_fade.advance(None, [false; 2], Instant::now() - Duration::from_secs(7));
         let update = WpsUpdate { connected, events: vec![] };
         tick_shared(&rt, &mut app, &mut Ip::default(), Some(&bridge), &update, &mut Timers::new(), false);
-        assert_eq!(app.presentation_fade.opacity() < 1.0, should_fade, "connected={connected} slide={slide} focus={focus:?}");
+        assert_eq!(app.presentation_fade.opacity(false) < 1.0, should_fade, "connected={connected} slide={slide} focus={focus:?}");
     }
 
     // Switching directly to another deck emits Begin without an intervening idle tick.
@@ -776,41 +904,371 @@ fn toolbar_fade_only_runs_during_a_foreground_presentation() {
         state.real_pos = 3;
         state.last_seen = now_ms();
     }
-    app.presentation_fade.advance_at(true, Instant::now() - Duration::from_secs(7));
+    app.presentation_fade.advance(None, [false; 2], Instant::now() - Duration::from_secs(7));
     let mut update = WpsUpdate { connected: true, events: vec![WpsEvent::RealPos(3)] };
     tick_shared(&rt, &mut app, &mut ip, Some(&bridge), &update, &mut timers, false);
-    assert_eq!(app.presentation_fade.opacity(), 115.0 / 255.0, "a page change alone does not wake the rails");
+    assert_eq!(app.presentation_fade.opacity(false), 115.0 / 255.0, "a page change alone does not wake the rails");
     update.events = vec![WpsEvent::SlideshowBegin(3)];
     tick_shared(&rt, &mut app, &mut ip, Some(&bridge), &update, &mut timers, false);
-    assert_eq!(app.presentation_fade.opacity(), 1.0, "a new show gets the full grace period");
+    assert_eq!(app.presentation_fade.opacity(false), 1.0, "a new show gets the full grace period");
+}
+
+use crate::toolbar::Coverage::{Clear, Covered, Unknown};
+
+fn tick_toolbar_fade(rt: &Rt, app: &mut App, ip: &Ip, showing: bool,
+    sides: Option<[toolbar::Coverage; 2]>, now: Instant) {
+    update_toolbar_fade(rt, app, ip, showing, sides.map(|s| toolbar::SlideCoverage::Ready(1, 0, s)), now);
+}
+
+#[test]
+fn smart_fade_cuts_once_per_slide_including_cached_and_skipped_pages() {
+    use toolbar::SlideCoverage::{Pending, Ready};
+    let (rt, mut app, ip) = ui_fixture();
+    app.toolbar_fade = ToolbarFade::Smart;
+    let start = Instant::now();
+    let idle = 115.0 / 255.0;
+    let frame = |app: &mut App, ms, slide| {
+        update_toolbar_fade(&rt, app, &ip, true, Some(slide), start + Duration::from_millis(ms));
+        [false, true].map(|right| app.presentation_fade.opacity(right))
+    };
+    let left = Ready(1, 0, [Covered, Clear]);
+    let right = Ready(3, 0, [Clear, Covered]);
+    assert_eq!(frame(&mut app, 0, left), [1.0; 2]);
+    assert_eq!(frame(&mut app, 1500, left), [idle, 1.0]);
+    assert_eq!(frame(&mut app, 1550, Pending(2)), [idle, 1.0]);
+    assert_eq!(frame(&mut app, 2370, Pending(3)), [idle, 1.0]);
+    assert_eq!(frame(&mut app, 2380, right), [1.0, idle]);
+    assert!(!app.presentation_fade.animating());
+    // A cache hit has no intervening Pending frame.
+    assert_eq!(frame(&mut app, 2390, left), [idle, 1.0]);
+    assert!(!app.presentation_fade.animating());
+    // A geometry change at the same click and a manual wake retain the idle interval.
+    wake_toolbar(&rt, &mut app, false);
+    let both = Ready(1, 0, [Covered; 2]);
+    assert_eq!(frame(&mut app, 2400, both), [1.0; 2]);
+    assert_eq!(frame(&mut app, 3750, both), [185.0 / 255.0; 2]);
+    assert_eq!(frame(&mut app, 3760, right), [1.0, idle]);
+    assert!(!app.presentation_fade.animating());
+    assert_eq!(frame(&mut app, 3770, Ready(4, 0, [Unknown, Clear])), [1.0; 2]);
+}
+
+#[test]
+fn smart_fade_preserves_the_pressed_side_across_a_cut_then_resumes_idle_fade() {
+    use toolbar::SlideCoverage::Ready;
+    let (rt, mut app, mut ip) = ui_fixture();
+    app.toolbar_fade = ToolbarFade::Smart;
+    let now = Instant::now();
+    let idle = 115.0 / 255.0;
+    let key = ui::control_rect(&app, ui::Control::Sidebar(Btn::Pen, true)).unwrap();
+    let (x, y) = (key.x + key.w / 2, key.y + key.h / 2);
+    let frame = |app: &mut App, ip: &Ip, ms, pos| {
+        update_toolbar_fade(&rt, app, ip, true, Some(Ready(pos, 0, [Covered; 2])), now + Duration::from_millis(ms));
+        [false, true].map(|right| app.presentation_fade.opacity(right))
+    };
+    assert_eq!(frame(&mut app, &ip, 0, 1), [1.0; 2]);
+    on_press(&rt, &mut app, &mut ip, None, x, y, 1);
+    assert_eq!(frame(&mut app, &ip, 10, 2), [idle, 1.0]);
+    on_release(&rt, &mut app, &mut ip, None, x, y, 1);
+    assert_eq!(frame(&mut app, &ip, 20, 2), [idle, 1.0]);
+    assert_eq!(frame(&mut app, &ip, 1520, 2), [idle; 2]);
+    on_scroll(&rt, &mut app, &ip, x, y, 1.0);
+    assert_eq!(frame(&mut app, &ip, 1530, 2), [idle, 1.0]);
+}
+
+#[test]
+fn switching_toolbar_fade_modes_resets_timers_and_ignores_old_slide_data() {
+    let (rt, mut app, ip) = ui_fixture();
+    let start = Instant::now();
+    let tick = |app: &mut App, secs| {
+        tick_toolbar_fade(&rt, app, &ip, true, Some([Covered, Clear]), start + Duration::from_secs(secs));
+        [false, true].map(|right| app.presentation_fade.opacity(right))
+    };
+    let idle = 115.0 / 255.0;
+    handle_settings_hit(&rt, &mut app, SetHit::SmartToolbarFade);
+    assert_eq!(tick(&mut app, 0), [1.0; 2]);
+    assert_eq!(tick(&mut app, 7), [idle, 1.0]);
+    handle_settings_hit(&rt, &mut app, SetHit::FadeToolbarDuringShow);
+    assert_eq!(tick(&mut app, 8), [1.0; 2]);
+    assert_eq!(tick(&mut app, 14), [1.0; 2]);
+    assert_eq!(tick(&mut app, 15), [idle; 2]);
+    handle_settings_hit(&rt, &mut app, SetHit::SmartToolbarFade);
+    assert_eq!(tick(&mut app, 16), [1.0; 2]);
+    assert_eq!(tick(&mut app, 18), [idle, 1.0]);
+    handle_settings_hit(&rt, &mut app, SetHit::SmartToolbarFade);
+    assert_eq!(tick(&mut app, 19), [1.0; 2]);
+    assert_eq!(tick(&mut app, 40), [1.0; 2]);
+}
+
+#[test]
+fn unknown_animation_falls_back_on_its_rail_only() {
+    let (rt, mut app, ip) = ui_fixture();
+    app.toolbar_fade = ToolbarFade::Smart;
+    let start = Instant::now();
+    let tick = |app: &mut App, secs, pair| {
+        tick_toolbar_fade(&rt, app, &ip, true, Some(pair), start + Duration::from_secs(secs));
+        [false, true].map(|right| app.presentation_fade.opacity(right))
+    };
+    let idle = 115.0 / 255.0;
+    tick(&mut app, 0, [Covered, Unknown]);
+    assert_eq!(tick(&mut app, 2, [Covered, Unknown]), [idle, 1.0]);
+    assert_eq!(tick(&mut app, 6, [Covered, Unknown]), [idle, 1.0]);
+    assert_eq!(tick(&mut app, 7, [Covered, Unknown]), [idle, idle]);
+    assert_eq!(tick(&mut app, 8, [Unknown, Clear]), [1.0, 1.0]);
+    assert_eq!(tick(&mut app, 14, [Unknown, Clear]), [1.0, 1.0]);
+    assert_eq!(tick(&mut app, 15, [Unknown, Clear]), [idle, 1.0]);
+    wake_toolbar(&rt, &mut app, false);
+    assert_eq!(tick(&mut app, 16, [Unknown, Clear]), [1.0, 1.0]);
+    assert_eq!(tick(&mut app, 21, [Unknown, Clear]), [1.0, 1.0]);
+    assert_eq!(tick(&mut app, 23, [Unknown, Clear]), [idle, 1.0]);
+}
+
+#[test]
+fn smart_fade_obeys_each_rail_and_leaves_inputs_in_place() {
+    let (rt, mut app, mut ip) = ui_fixture();
+    let now = Instant::now();
+    app.toolbar_fade = ToolbarFade::Smart;
+    let both = Some([Covered, Covered]);
+    let controls = [false, true].map(|right| ui::control_rect(&app, ui::Control::Sidebar(Btn::Pen, right)).unwrap());
+    let levels = |app: &App| [false, true].map(|right| app.presentation_fade.opacity(right));
+    let idle = 115.0/255.0;
+    for (hits, expected) in [
+        (None, [idle, idle]),
+        (Some([Covered, Clear]), [idle, 1.0]),
+        (Some([Clear, Covered]), [1.0, idle]),
+        (Some([Clear, Clear]), [1.0, 1.0]),
+        (both, [idle, idle]),
+    ] {
+        tick_toolbar_fade(&rt, &mut app, &ip, true, hits, now);
+        tick_toolbar_fade(&rt, &mut app, &ip, true, hits, now + Duration::from_secs(10));
+        assert_eq!(levels(&app), expected);
+        for (right, r) in [false, true].into_iter().zip(controls) {
+            assert_eq!(ui::control_rect(&app, ui::Control::Sidebar(Btn::Pen, right)), Some(r));
+        }
+    }
+    let r = controls[0];
+    let (x, y) = (r.x + r.w/2, r.y + r.h/2);
+    on_press(&rt, &mut app, &mut ip, None, x, y, 1);
+    assert_eq!(levels(&app), [1.0, idle]);
+    tick_toolbar_fade(&rt, &mut app, &ip, true, both, now + Duration::from_secs(20));
+    assert_eq!(levels(&app), [1.0, idle]);
+    on_release(&rt, &mut app, &mut ip, None, x, y, 1);
+    assert_eq!(app.mode, 1);
+    assert_eq!(levels(&app), [1.0, idle]);
+    tick_toolbar_fade(&rt, &mut app, &ip, false, both, now + Duration::from_secs(21));
+    assert_eq!(levels(&app), [1.0, 1.0]);
+}
+
+#[test]
+fn animation_pending_does_not_wake_either_rail_after_the_reporting_grace() {
+    use toolbar::SlideCoverage::{Pending, Ready};
+    let (rt, mut app, ip) = ui_fixture();
+    app.toolbar_fade = ToolbarFade::Smart;
+    let start = Instant::now();
+    let frame = |app: &mut App, ms, slide| {
+        update_toolbar_fade(&rt, app, &ip, true, Some(slide), start + Duration::from_millis(ms));
+        [false, true].map(|right| app.presentation_fade.opacity(right))
+    };
+    let both = Ready(16, 3, [Covered; 2]);
+    let idle = 115.0 / 255.0;
+    frame(&mut app, 0, both);
+    assert_eq!(frame(&mut app, 1600, both), [idle; 2]);
+    // A fly-in or a burst of Next clicks can outlast the 480 ms reporting grace.
+    for ms in [1700, 2090, 2500, 3600] {
+        assert_eq!(frame(&mut app, ms, Pending(16)), [idle; 2]);
+    }
+    assert_eq!(frame(&mut app, 3700, Ready(16, 4, [Covered; 2])), [idle; 2]);
+    wake_toolbar(&rt, &mut app, true);
+    assert_eq!(frame(&mut app, 4350, Pending(16)), [idle, 1.0]);
+    let right = Ready(16, 5, [Clear, Covered]);
+    assert_eq!(frame(&mut app, 4400, right), [idle, 1.0]);
+    assert_eq!(frame(&mut app, 4550, right), [185.0/255.0, 1.0]);
+    assert_eq!(frame(&mut app, 4700, right), [1.0; 2]);
+    assert_eq!(frame(&mut app, 6000, right), [1.0, idle]);
+    // A completed timeout must still take the ordinary unknown-content path.
+    assert_eq!(frame(&mut app, 8300, Ready(16, 6, [Unknown; 2])), [1.0; 2]);
+}
+
+#[test]
+fn animation_label_cuts_in_and_restores_only_the_newly_clear_rail() {
+    use toolbar::SlideCoverage::{Pending, Ready};
+    let (rt, mut app, ip) = ui_fixture();
+    app.toolbar_fade = ToolbarFade::Smart;
+    let start = Instant::now();
+    let idle = 115.0 / 255.0;
+    let frame = |app: &mut App, ms, slide| {
+        rt.begin_batch();
+        update_toolbar_fade(&rt, app, &ip, true, Some(slide), start + Duration::from_millis(ms));
+        [false, true].map(|right| app.presentation_fade.opacity(right))
+    };
+    let clear = Ready(34, 6, [Clear, Covered]);
+    let label = Ready(34, 7, [Covered, Covered]);
+    frame(&mut app, 0, clear);
+    assert_eq!(frame(&mut app, 1600, clear), [1.0, idle]);
+    assert_eq!(frame(&mut app, 1800, Pending(34)), [1.0, idle]);
+    assert_eq!(frame(&mut app, 2200, label), [idle; 2]);
+    assert!(!app.presentation_fade.animating());
+    assert_eq!(rt.dirty_len(), 1);
+    assert_eq!(frame(&mut app, 2300, clear), [idle; 2]);
+    assert!(app.presentation_fade.animating());
+    assert_eq!(frame(&mut app, 2450, clear), [185.0 / 255.0, idle]);
+    assert_eq!(rt.dirty_len(), 1);
+    assert!(rt.dirty.borrow()[0].x < app.screen_w / 2);
+    // A cached step can arrive before the previous restore finishes.
+    assert_eq!(frame(&mut app, 2460, label), [idle; 2]);
+    assert!(!app.presentation_fade.animating());
+    assert_eq!(frame(&mut app, 2500, clear), [idle; 2]);
+    assert_eq!(frame(&mut app, 2800, clear), [1.0, idle]);
+    assert!(!app.presentation_fade.animating());
+    assert_eq!(frame(&mut app, 3000, clear), [1.0, idle]);
+    assert_eq!(rt.dirty_len(), 0);
+}
+
+#[test]
+fn smart_fade_preserves_the_other_rail_while_waiting_for_an_animation_step() {
+    let (rt, mut app, ip) = ui_fixture();
+    app.toolbar_fade = ToolbarFade::Smart;
+    let start = Instant::now();
+    let tick = |app: &mut App, ms, data: Option<(i32, _)>| {
+        let slide = data.map(|(step, sides)| toolbar::SlideCoverage::Ready(1, step, sides));
+        update_toolbar_fade(&rt, app, &ip, true, slide, start + Duration::from_millis(ms));
+        [false, true].map(|right| app.presentation_fade.opacity(right))
+    };
+    let idle = 115.0 / 255.0;
+    let left = Some((1, [Covered, Clear]));
+    tick(&mut app, 0, left);
+    assert_eq!(tick(&mut app, 1600, left), [idle, 1.0]);
+    // The next click adds something on the right. Do not brighten the left
+    // rail while waiting for the new layout, or start fading the right early.
+    assert_eq!(tick(&mut app, 1750, None), [idle, 1.0]);
+    assert_eq!(tick(&mut app, 1810, Some((2, [Covered, Covered]))), [idle, idle]);
+    assert_eq!(tick(&mut app, 3450, Some((2, [Covered, Covered]))), [idle, idle]);
+    assert_eq!(tick(&mut app, 3500, Some((3, [Clear, Covered]))), [idle, idle]);
+    assert_eq!(tick(&mut app, 3800, Some((3, [Clear, Covered]))), [1.0, idle]);
+    assert_eq!(tick(&mut app, 4290, None), [1.0, 1.0], "missing data cannot keep a rail faded");
+    tick(&mut app, 4300, left);
+    tick(&mut app, 6400, left);
+    tick_toolbar_fade(&rt, &mut app, &ip, false, None, start + Duration::from_millis(6410));
+    assert_eq!(app.presentation_fade.opacity(false), 1.0, "show ended");
+}
+
+#[test]
+fn smart_fade_touching_a_disabled_control_only_wakes_its_own_rail() {
+    let (rt, mut app, mut ip) = ui_fixture();
+    app.toolbar_fade = ToolbarFade::Smart;
+    app.wps_at_show_start = true;
+    let both = Some([Covered, Covered]);
+    let now = Instant::now();
+    tick_toolbar_fade(&rt, &mut app, &ip, true, both, now - Duration::from_secs(3));
+    tick_toolbar_fade(&rt, &mut app, &ip, true, both, now);
+    let key = ui::Control::Sidebar(Btn::Prev, false);
+    assert!(!ui::control_enabled(&app, key));
+    let r = ui::control_rect(&app, key).unwrap();
+    let (x, y) = (r.x + r.w/2, r.y + r.h/2);
+    handle_touch(&rt, &mut app, &mut ip, None, 1, x, y, TouchKind::Begin, 1.0);
+    assert!(ip.pending_ui.is_none() && ip.ui_touch.is_some());
+    let opposite = app.screen_w - x;
+    handle_touch(&rt, &mut app, &mut ip, None, 2, opposite, y, TouchKind::Begin, 1.0);
+    handle_touch(&rt, &mut app, &mut ip, None, 2, opposite, y, TouchKind::End, 0.0);
+    handle_touch(&rt, &mut app, &mut ip, None, 1, opposite, y, TouchKind::Update, 1.0);
+    for offset in [0, 3] {
+        tick_toolbar_fade(&rt, &mut app, &ip, true, both, now + Duration::from_secs(offset));
+        assert_eq!(app.presentation_fade.opacity(false), 1.0);
+        assert_eq!(app.presentation_fade.opacity(true), 115.0 / 255.0);
+    }
+    handle_touch(&rt, &mut app, &mut ip, None, 1, opposite, y, TouchKind::End, 0.0);
+    assert_eq!(app.presentation_fade.opacity(true), 115.0 / 255.0);
+    assert!(ip.pressed_rail.is_none());
+}
+
+#[test]
+fn layered_opacity_preserves_glyphs_and_only_applies_to_faded_rails() {
+    let (rt, mut app, ip) = ui_fixture();
+    app.configure_geometry(1280, 900, 1.25);
+    let rails = [false, true].map(|right| ui::sidebar_input_rect(&app, right));
+    let render = |app: &App, side: usize| {
+        let r = rails[side];
+        ui::render_region(app, &rt.fonts, None, r.x, r.y, r.w, r.h).unwrap()
+    };
+    let normal = render(&app, 1);
+    let now = Instant::now();
+    app.toolbar_fade = ToolbarFade::Smart;
+    tick_toolbar_fade(&rt, &mut app, &ip, true, None, now);
+    tick_toolbar_fade(&rt, &mut app, &ip, true, None, now + Duration::from_secs(5));
+    assert_eq!(render(&app, 1).data(), normal.data());
+    tick_toolbar_fade(&rt, &mut app, &ip, true, None, now + Duration::from_secs(7));
+    let faded = render(&app, 1);
+    assert!(faded.pixels().iter().any(|p| (175..=195).contains(&p.alpha())), "icons stay legible");
+    assert!(faded.pixels().iter().zip(normal.pixels()).any(|(f,n)| n.alpha() == 255 && f.alpha() < 120),
+        "button faces fade further than the foreground");
+    tick_toolbar_fade(&rt, &mut app, &ip, true, Some([Covered, Clear]), now + Duration::from_secs(8));
+    assert_eq!(render(&app, 1).data(), normal.data());
+    assert!(app.presentation_fade.opacity(false) < 1.0);
+    app.whiteboard = true;
+    tick_toolbar_fade(&rt, &mut app, &ip, true, Some([Covered,Covered]), now + Duration::from_secs(20));
+    assert_eq!(app.presentation_fade.opacity(false), 1.0);
+}
+#[test]
+fn layered_arrows_remain_legible_against_opposite_slide_backgrounds() {
+    let (rt, mut app, ip) = ui_fixture();
+    app.set_scale(2.0);
+    app.toolbar_fade = ToolbarFade::Smart;
+    let now = Instant::now();
+    tick_toolbar_fade(&rt, &mut app, &ip, true, None, now - Duration::from_secs(7));
+    tick_toolbar_fade(&rt, &mut app, &ip, true, None, now);
+    for dark in [false, true] {
+        app.theme.preference = if dark { ui_theme::Preference::Dark } else { ui_theme::Preference::Light };
+        for alpha in [31, 80, 255] {
+            app.sidebar_alpha = alpha;
+            let r = ui::control_rect(&app, ui::Control::Sidebar(Btn::Next, false)).unwrap();
+            let tile = ui::render_region(&app, &rt.fonts, None, r.x, r.y, r.w, r.h).unwrap();
+            // Composite the central half of the key on white or black. The
+            // outline and neighbouring controls must not influence the result.
+            let (mut low, mut high) = (0xffffff, 0);
+            let (w, h) = (tile.width(), tile.height());
+            for y in h/4..3*h/4 {
+                for x in w/4..3*w/4 {
+                    let p = tile.pixel(x, y).unwrap();
+                    let bg = if dark { 255 - p.alpha() } else { 0 };
+                    let rgb = u32::from_be_bytes([0, p.red()+bg, p.green()+bg, p.blue()+bg]);
+                    low = low.min(rgb);
+                    high = high.max(rgb);
+                }
+            }
+            let contrast = ui_theme::contrast(low, high);
+            assert!(contrast >= 3.0, "dark={dark}, alpha={alpha}, contrast={contrast}");
+        }
+    }
 }
 
 #[test]
 fn toolbar_fade_keeps_touch_targets_and_executes_the_first_tap() {
     for (right, touch) in [(false, true), (true, false)] {
         let (rt, mut app, mut ip) = ui_fixture();
-        app.fade_toolbar_during_show = true;
+        app.toolbar_fade = ToolbarFade::Timed;
         let now = Instant::now();
-        tick_toolbar_fade(&rt, &mut app, &ip, true, now - Duration::from_secs(7));
-        tick_toolbar_fade(&rt, &mut app, &ip, true, now);
-        assert_eq!(app.presentation_fade.opacity(), 115.0 / 255.0);
+        tick_toolbar_fade(&rt, &mut app, &ip, true, None, now - Duration::from_secs(7));
+        tick_toolbar_fade(&rt, &mut app, &ip, true, None, now);
+        assert_eq!(app.presentation_fade.opacity(false), 115.0 / 255.0);
         on_motion(&rt, &mut app, &mut ip, 650, 450);
         on_press(&rt, &mut app, &mut ip, None, 650, 450, 1);
         on_release(&rt, &mut app, &mut ip, None, 650, 450, 1);
-        assert_eq!(app.presentation_fade.opacity(), 115.0 / 255.0, "touching the slide should not wake the rails");
+        assert_eq!(app.presentation_fade.opacity(false), 115.0 / 255.0, "touching the slide should not wake the rails");
         let control = ui::Control::Sidebar(Btn::Pen, right);
         let r = ui::control_rect(&app, control).unwrap();
         let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
         assert_eq!(ui::control_at(&app, x, y), Some(control));
         if touch { handle_touch(&rt, &mut app, &mut ip, None, 1, x, y, TouchKind::Begin, 1.0); }
         else { on_press(&rt, &mut app, &mut ip, None, x, y, 1); }
-        assert_eq!(app.presentation_fade.opacity(), 1.0);
-        tick_toolbar_fade(&rt, &mut app, &ip, true, now + Duration::from_secs(30));
-        tick_toolbar_fade(&rt, &mut app, &ip, true, now + Duration::from_secs(40));
-        assert_eq!(app.presentation_fade.opacity(), 1.0, "a stationary press still owns the tool");
+        assert_eq!(app.presentation_fade.opacity(right), 1.0);
+        assert_eq!(app.presentation_fade.opacity(!right), 115.0 / 255.0);
+        tick_toolbar_fade(&rt, &mut app, &ip, true, None, now + Duration::from_secs(30));
+        tick_toolbar_fade(&rt, &mut app, &ip, true, None, now + Duration::from_secs(40));
+        assert_eq!(app.presentation_fade.opacity(right), 1.0, "a stationary press still owns the tool");
+        assert_eq!(app.presentation_fade.opacity(!right), 115.0 / 255.0);
         assert_eq!(app.mode, 0);
         if touch { handle_touch(&rt, &mut app, &mut ip, None, 1, x, y, TouchKind::End, 0.0); }
         else { on_release(&rt, &mut app, &mut ip, None, x, y, 1); }
+        assert_eq!(app.presentation_fade.opacity(!right), 115.0 / 255.0);
         assert_eq!(app.mode, 1);
         assert!(!app.pen_popup_visible);
     }
@@ -820,13 +1278,13 @@ fn toolbar_fade_keeps_touch_targets_and_executes_the_first_tap() {
 fn toolbar_fade_composites_both_rails_over_the_ink_at_fractional_scale() {
     let (rt, mut app, ip) = ui_fixture();
     app.configure_geometry(820, 720, 1.25);
-    app.fade_toolbar_during_show = true;
+    app.toolbar_fade = ToolbarFade::Timed;
     let render = |app: &App, r: R| ui::render_region(app, &rt.fonts, None, r.x, r.y, r.w, r.h).unwrap();
     let rails = [false, true].map(|right| ui::sidebar_rect(&app, right).with_paint_margin());
     let normal = rails.map(|r| render(&app, r));
     let now = Instant::now();
-    tick_toolbar_fade(&rt, &mut app, &ip, true, now - Duration::from_secs(7));
-    tick_toolbar_fade(&rt, &mut app, &ip, true, now);
+    tick_toolbar_fade(&rt, &mut app, &ip, true, None, now - Duration::from_secs(7));
+    tick_toolbar_fade(&rt, &mut app, &ip, true, None, now);
     let faded = rails.map(|r| render(&app, r));
     for (before, after) in normal.iter().zip(&faded) {
         assert!(before.pixels().iter().any(|p| p.alpha() == 255));
@@ -847,28 +1305,37 @@ fn toolbar_fade_composites_both_rails_over_the_ink_at_fractional_scale() {
     let center = render(&app, R {x:400, y:340, w:12, h:12});
     assert!(center.pixels().iter().all(|p| *p == red.to_color_u8().premultiply()));
     rt.dirty.borrow_mut().clear();
-    tick_toolbar_fade(&rt, &mut app, &ip, true, now + Duration::from_secs(60));
+    tick_toolbar_fade(&rt, &mut app, &ip, true, None, now + Duration::from_secs(60));
     assert!(rt.dirty.borrow().is_empty());
 }
 
 #[test]
-fn toolbar_fade_leaves_popups_and_the_whiteboard_fully_visible() {
+fn toolbar_fade_only_pins_the_rail_that_owns_the_popup_or_drag() {
     let (rt, mut app, mut ip) = ui_fixture();
-    app.fade_toolbar_during_show = true;
+    app.toolbar_fade = ToolbarFade::Timed;
     let before = Instant::now() - Duration::from_secs(10);
     let now = Instant::now();
-    for state in ["pen", "eraser", "pages", "drag", "appearance", "board"] {
+    for (state, right) in ["pen", "eraser", "pages", "drag", "timer", "appearance", "board"]
+        .into_iter().flat_map(|state| [(state, false), (state, true)]) {
+        app.popup_on_right = right;
+        app.timer_panel_right = right;
+        app.classroom_timer_enabled = state == "timer";
+        app.classroom_timer.open = state == "timer";
         app.pen_popup_visible = state == "pen";
         app.eraser_popup_visible = state == "eraser";
         app.page_picker = (state == "pages").then(|| page_picker::PagePicker::new(2, 9, page_picker::Source::Wps(1)));
         ip.dragging = state == "drag";
+        app.sidebar_drag = ip.dragging.then_some(ui::SidebarDragFeedback { right });
         app.settings_open = state == "appearance";
         app.settings_ui.tab = settings_state::Tab::Appearance;
         app.whiteboard = state == "board";
-        app.presentation_fade.advance_at(true, before);
-        tick_toolbar_fade(&rt, &mut app, &ip, true, now);
-        tick_toolbar_fade(&rt, &mut app, &ip, true, now + Duration::from_secs(30));
-        assert_eq!(app.presentation_fade.opacity(), 1.0, "{state}");
+        app.presentation_fade.reset();
+        tick_toolbar_fade(&rt, &mut app, &ip, true, None, before);
+        tick_toolbar_fade(&rt, &mut app, &ip, true, None, now);
+        tick_toolbar_fade(&rt, &mut app, &ip, true, None, now + Duration::from_secs(30));
+        assert_eq!(app.presentation_fade.opacity(right), 1.0, "{state}");
+        let other = if app.settings_open || app.whiteboard { 1.0 } else { 115.0 / 255.0 };
+        assert_eq!(app.presentation_fade.opacity(!right), other, "{state}");
     }
 }
 

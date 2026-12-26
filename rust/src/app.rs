@@ -22,6 +22,14 @@ pub const DEFAULT_SIDEBAR_POSITION: u8 = 50;
 pub const DEFAULT_LARGE_TOUCH_THRESHOLD: f64 = 64.0;
 pub const DEFAULT_LARGE_ERASE_SCALE10: i32 = 12;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToolbarFade {
+    #[default]
+    Off,
+    Timed,
+    Smart,
+}
+
 /// Saved independently so each X11 writing experiment can be compared on its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct X11Writing {
@@ -297,7 +305,7 @@ pub struct App {
     // 侧边栏外观
     pub sb_scale: f64,
     pub sidebar_alpha: u8,
-    pub fade_toolbar_during_show: bool,
+    pub toolbar_fade: ToolbarFade,
     pub toolbar_icons_only: bool,
     /// Actual overlay backend, independent of the CPU/GPU rendering preference.
     pub x11_session: bool,
@@ -357,6 +365,9 @@ pub struct App {
     pub saved_slide: i32,
     pub whiteboard_slide: i32,
     pub page_has_ink: bool,
+    // An eraser or undo can remove the final pixel. Check once when leaving
+    // the page instead of scanning the canvas on every eraser movement.
+    pub(crate) ink_may_be_empty: bool,
     pub wb_limit_msg_until: i64,
 
     // 手掌/大触点橡皮
@@ -496,7 +507,7 @@ impl App {
             last_pen_w: 0,
             sb_scale: DEFAULT_SB_SCALE,
             sidebar_alpha: DEFAULT_SIDEBAR_ALPHA,
-            fade_toolbar_during_show: false,
+            toolbar_fade: ToolbarFade::Off,
             toolbar_icons_only: false,
             x11_session: false,
             x11_writing: X11Writing::default(),
@@ -537,6 +548,7 @@ impl App {
             saved_slide: 1,
             whiteboard_slide: 1,
             page_has_ink: false,
+            ink_may_be_empty: false,
             wb_limit_msg_until: 0,
             palm_erase_preview: Vec::new(),
             palm_erase_w: PALM_ERASE_WIDTH,
@@ -670,10 +682,16 @@ impl App {
         self.settings_open && self.settings_ui.tab == crate::settings_state::Tab::Appearance
     }
     pub(crate) fn toolbar_can_fade(&self) -> bool {
-        self.fade_toolbar_during_show && !self.whiteboard && !self.launch.active() && !self.avoid_active
+        self.toolbar_fade != ToolbarFade::Off
+            && !self.whiteboard && !self.launch.active() && !self.avoid_active
             && !self.settings_open && !self.process_block_open && !self.confirm_quit
-            && !self.show_diag && !self.show_input_group_prompt && !self.pen_popup_visible
-            && !self.eraser_popup_visible && self.page_picker.is_none()
+            && !self.show_diag && !self.show_input_group_prompt
+    }
+    pub(crate) fn sidebar_in_use(&self, right: bool) -> bool {
+        self.sidebar_drag.is_some_and(|drag| drag.right == right)
+            || (self.popup_on_right == right
+                && (self.pen_popup_visible || self.eraser_popup_visible || self.page_picker.is_some()))
+            || crate::ui::timer_panel_region(self, right).is_some()
     }
     pub fn sidebar_position_height(&self) -> i32 {
         if self.collapsed && !self.previewing_sidebars() {
@@ -944,8 +962,9 @@ impl App {
             }
         }
         // Undoing the first stroke after a clear may uncover the saved page.
-        if self.clear_history.available(self.current_slide, self.whiteboard) {
-            self.page_has_ink = self.canvas.pixels().iter().any(|pixel| pixel.alpha() != 0);
+        self.ink_may_be_empty = true;
+        if !self.page_has_ink || self.clear_history.available(self.current_slide, self.whiteboard) {
+            self.recheck_ink();
         }
         self.follow_current_page();
     }
@@ -988,12 +1007,23 @@ impl App {
         }
     }
 
+    fn canvas_has_ink(&self) -> bool {
+        self.canvas.pixels().iter().any(|pixel| pixel.alpha() != 0)
+    }
+
+    pub(crate) fn recheck_ink(&mut self) {
+        if self.ink_may_be_empty {
+            self.page_has_ink = self.canvas_has_ink();
+            self.ink_may_be_empty = false;
+        }
+    }
+
     /// Check canvas alpha only after a requested update, never on idle frames.
     pub fn drawing_tools_auto_state(&mut self) -> Option<bool> {
         if self.collapsed || self.mode != 0 || self.is_drawing || !self.stroke_pts.is_empty() {
             return None;
         }
-        self.page_has_ink = self.canvas.pixels().iter().any(|pixel| pixel.alpha() != 0);
+        self.recheck_ink();
         Some(self.page_has_ink)
     }
 
@@ -1002,6 +1032,7 @@ impl App {
         self.stroke_pts.clear();
         self.canvas.fill(Color::TRANSPARENT);
         self.page_has_ink = false;
+        self.ink_may_be_empty = false;
         self.clear_undo();
     }
 
@@ -1025,7 +1056,7 @@ impl App {
     pub fn remember_before_clear(&mut self) {
         crate::paint::commit_stroke(self);
         if self.floating.is_some() { crate::selection::commit(self); }
-        if !self.canvas.pixels().iter().any(|pixel| pixel.alpha() != 0) {
+        if !self.canvas_has_ink() {
             return;
         }
         let snapshot = clone_pixmap(&self.canvas);
@@ -1044,6 +1075,7 @@ impl App {
         self.reset_palm_gesture();
         self.canvas = fit_pixmap(&snapshot, self.canvas_w(), self.canvas_h());
         self.page_has_ink = true;
+        self.ink_may_be_empty = false;
         self.clear_undo();
         true
     }
@@ -1081,6 +1113,7 @@ impl App {
         // A floating lasso selection is not on the canvas yet; commit it so a
         // page change does not silently drop the lifted ink.
         if self.floating.is_some() { crate::selection::commit(self); }
+        self.recheck_ink();
         if !self.page_has_ink {
             // 清空后的空白页也要覆盖旧快照，否则重开/翻回该页会复活旧笔迹。
             if self.whiteboard {
@@ -1108,10 +1141,12 @@ impl App {
     /// same canvas (screenshots, toggling the whiteboard, tests).
     pub fn switch_page(&mut self, page: i32) {
         if self.floating.is_some() { crate::selection::commit(self); }
+        self.recheck_ink();
         let slide = self.current_slide;
         if self.page_has_ink {
             let blank = Pixmap::new(self.canvas.width(), self.canvas.height()).expect("canvas geometry");
             let snapshot = std::mem::replace(&mut self.canvas, blank);
+            self.page_has_ink = false;
             if self.whiteboard {
                 self.whiteboard_cache.insert(slide, snapshot);
             } else {
@@ -1173,11 +1208,16 @@ impl App {
             } else {
                 fit_pixmap(&pixmap, width, height)
             };
-            self.page_has_ink = true;
-        } else {
+            // A cached image can itself be fully transparent. Uncached blank
+            // pages bypass both this scan and the full canvas clear below.
+            self.page_has_ink = self.canvas_has_ink();
+        } else if self.page_has_ink {
+            // switch_page already left us a transparent canvas. Only a
+            // copy-based load over existing ink needs to clear the pixels.
             self.canvas.fill(Color::TRANSPARENT);
             self.page_has_ink = false;
         }
+        self.ink_may_be_empty = false;
         self.clear_undo();
         self.follow_current_page();
         self.update_preview_cache_window();
@@ -1274,6 +1314,7 @@ impl App {
         }
         self.canvas.fill(Color::TRANSPARENT);
         self.page_has_ink = false;
+        self.ink_may_be_empty = false;
         self.clear_undo();
     }
 
@@ -1484,6 +1525,7 @@ fn parse_settings(app: &mut App, content: &str) {
     // existing installations pick up the new default-on page cache. A user who
     // turns it off later writes v4 and keeps that choice.
     let legacy_preview_cache_setting = config_version < 4;
+    let (mut timed_fade, mut smart_fade, mut legacy_layered) = (false, false, false);
     for line in content.lines() {
         let line = line.trim();
         let Some(eq) = line.find('=') else { continue };
@@ -1523,7 +1565,9 @@ fn parse_settings(app: &mut App, content: &str) {
                     app.sidebar_alpha = n.clamp(30, 255) as u8;
                 }
             }
-            "fadeToolbarDuringShow" => app.fade_toolbar_during_show = v == "1",
+            "fadeToolbarDuringShow" => timed_fade = v == "1",
+            "smartToolbarFade" => smart_fade = v == "1",
+            "layeredToolbarOpacity" => legacy_layered = v == "1",
             "toolbarIconsOnly" => app.toolbar_icons_only = v == "1",
             "x11ReduceWait" => app.x11_writing.reduce_wait = v == "1",
             "x11SkipToolbarRedraw" => app.x11_writing.skip_toolbar_redraw = v == "1",
@@ -1581,6 +1625,14 @@ fn parse_settings(app: &mut App, content: &str) {
             _ => {}
         }
     }
+    // The two experimental switches now share a mode. Resolve old combinations
+    // after reading every key so their order cannot change the result.
+    app.toolbar_fade = match (timed_fade, smart_fade || legacy_layered) {
+        (_, true) => ToolbarFade::Smart,
+        (true, false) => ToolbarFade::Timed,
+        (false, false) => ToolbarFade::Off,
+    };
+    app.update_preview_cache_window();
     app.align_sidebar();
 }
 
@@ -1604,7 +1656,7 @@ fn serialize_settings(app: &App) -> String {
     format!(
         "configVersion=4\nwpsDebug={}\nwpsTestMode={}\nstartupDelay={}\nsidebarExpandMinutes={}\nsidebarStartupPosition={}\nsbScale={:.2}\nsidebarAlpha={}\nfadeToolbarDuringShow={}\ntoolbarIconsOnly={}\nrenderCompat={}\nrenderBackend={}\npreviewCacheEnabled={}\npreviewCachePages={}\nprocessBlock={}\nclassroomTimer={}\nlargeTouchThreshold={}\nlargeEraseScale10={}\n\
          penTapEnabled={}\npenTapMaxMs={}\npenTapFingerPx={}\npenTapPointerPx={}\ntheme={}\nthemeAccent={}\n\
-         x11ReduceWait={}\nx11SkipToolbarRedraw={}\n",
+         x11ReduceWait={}\nx11SkipToolbarRedraw={}\nsmartToolbarFade={}\n",
         1,
         1,
         app.startup_delay,
@@ -1612,7 +1664,7 @@ fn serialize_settings(app: &App) -> String {
         app.sidebar_startup_position,
         app.sb_scale,
         app.sidebar_alpha,
-        u8::from(app.fade_toolbar_during_show),
+        u8::from(app.toolbar_fade == ToolbarFade::Timed),
         u8::from(app.toolbar_icons_only),
         u8::from(app.render_compat),
         app.render_backend.key(),
@@ -1630,6 +1682,7 @@ fn serialize_settings(app: &App) -> String {
         app.theme.accent.key(),
         u8::from(app.x11_writing.reduce_wait),
         u8::from(app.x11_writing.skip_toolbar_redraw),
+        u8::from(app.toolbar_fade == ToolbarFade::Smart),
     )
 }
 
@@ -2049,6 +2102,34 @@ mod theme_tests {
     }
 
     #[test]
+    fn toolbar_fade_migrates_old_switches_and_saves_only_one_mode() {
+        let make = || App::new(Pixmap::new(120, 100).unwrap(), 120, 100);
+        use ToolbarFade::{Off, Smart, Timed};
+        for (legacy, expected) in [
+            ("", Off),
+            ("fadeToolbarDuringShow=1", Timed),
+            ("smartToolbarFade=1", Smart),
+            ("layeredToolbarOpacity=1", Smart),
+            ("smartToolbarFade=0\nlayeredToolbarOpacity=1", Smart),
+            ("layeredToolbarOpacity=0\nsmartToolbarFade=1", Smart),
+            ("fadeToolbarDuringShow=1\nsmartToolbarFade=1", Smart),
+            ("smartToolbarFade=1\nfadeToolbarDuringShow=1", Smart),
+            ("layeredToolbarOpacity=1\nsmartToolbarFade=1\nfadeToolbarDuringShow=1", Smart),
+        ] {
+            let mut app = make();
+            parse_settings(&mut app, legacy);
+            assert_eq!(app.toolbar_fade, expected, "{legacy:?}");
+            let saved = serialize_settings(&app);
+            assert!(!saved.contains("layeredToolbarOpacity"));
+            assert_eq!(saved.contains("fadeToolbarDuringShow=1"), expected == Timed);
+            assert_eq!(saved.contains("smartToolbarFade=1"), expected == Smart);
+            let mut loaded = make();
+            parse_settings(&mut loaded, &saved);
+            assert_eq!(loaded.toolbar_fade, expected);
+        }
+    }
+
+    #[test]
     fn render_compat_is_off_by_default_and_round_trips() {
         let make = || App::new(Pixmap::new(120, 100).unwrap(), 120, 100);
         let mut app = make();
@@ -2202,14 +2283,14 @@ mod theme_tests {
     fn toolbar_display_options_are_opt_in_and_round_trip_with_legacy_appearance_settings() {
         let mut app = App::new(Pixmap::new(10, 10).unwrap(), 10, 10);
         parse_settings(&mut app, "sidebarAlpha=123\nthemeAccent=#12AB34\n");
-        assert!(!app.fade_toolbar_during_show);
+        assert_eq!(app.toolbar_fade, ToolbarFade::Off);
         assert!(!app.toolbar_icons_only);
         for enabled in [true, false] {
-            app.fade_toolbar_during_show = enabled;
+            app.toolbar_fade = if enabled { ToolbarFade::Timed } else { ToolbarFade::Off };
             app.toolbar_icons_only = !enabled;
             let mut loaded = App::new(Pixmap::new(10, 10).unwrap(), 10, 10);
             parse_settings(&mut loaded, &serialize_settings(&app));
-            assert_eq!(loaded.fade_toolbar_during_show, enabled);
+            assert_eq!(loaded.toolbar_fade, app.toolbar_fade);
             assert_eq!(loaded.toolbar_icons_only, !enabled);
             assert_eq!(loaded.sidebar_alpha, 123);
             assert_eq!(loaded.theme.accent, app.theme.accent);

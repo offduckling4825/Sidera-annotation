@@ -91,6 +91,7 @@ pub enum SetHit {
     GpuRender,
     RenderBackend,
     FadeToolbarDuringShow,
+    SmartToolbarFade,
     ToolbarIconsOnly,
     X11ReduceWait,
     X11SkipToolbarRedraw,
@@ -632,7 +633,13 @@ fn button_surface(app: &App, ctx: &mut Ctx, control: Control, r: R, radius: f32,
     } else {
         (fill, border)
     };
-    surface(ctx, r, radius, fill, border);
+    match control {
+        Control::Sidebar(_, right) | Control::PageCount(right) => {
+            let layers = sidebar_opacity(app, right);
+            surface(ctx, r, radius, layers.face(fill), layers.border(border));
+        }
+        _ => surface(ctx, r, radius, fill, border),
+    }
     fill
 }
 
@@ -1445,6 +1452,12 @@ pub(crate) fn region_origin(app: &App, x: i32, y: i32, x2: i32, y2: i32) -> (Tra
     (Transform { sx: sc, sy: sc, kx: 0.0, ky: 0.0, tx: -px0, ty: -py0 }, pw, ph)
 }
 
+pub(crate) fn board_wrap_rect(app: &App) -> R {
+    // Keep the wrap notice centred, including the half pixel on odd screens.
+    R { x: app.screen_w / 2 - 170, y: app.screen_h / 2 - 34,
+        w: 340 + app.screen_w % 2, h: 68 + app.screen_h % 2 }
+}
+
 pub fn render_region(
     app: &App,
     fonts: &Fonts,
@@ -1673,15 +1686,9 @@ fn render_region_inner(
                 ctx.text(fonts, &s, 16.0, app.screen_h as f32 - 22.0, 20.0, page_ink);
             }
             if crate::app::now_ms() < app.wb_limit_msg_until {
-                let r = R {
-                    x: 0,
-                    y: 0,
-                    w: app.screen_w,
-                    h: app.screen_h,
-                };
                 ctx.text_center(
                     fonts,
-                    r,
+                    board_wrap_rect(app),
                     "已翻回第 1 页",
                     34.0,
                     page_ink,
@@ -1692,16 +1699,18 @@ fn render_region_inner(
         if app.whiteboard { draw_whiteboard_controls(app, fonts, &mut ctx); }
 
         let sidebar_progress = if app.previewing_sidebars() { 0.0 } else { app.sidebar_retract() };
-        let opacity = if app.toolbar_can_fade() { app.presentation_fade.opacity() } else { 1.0 };
+        let dirty = R { x, y, w: x2 - x, h: y2 - y };
         for right in [false, true] {
-            let dirty = R { x, y, w: x2 - x, h: y2 - y };
             if !sidebar_needs_paint(app, right, dirty) || sidebar_hidden_by_stroke(app, right) { continue; }
             ripple::draw_toolbar(app, &mut ctx, right, sidebar_progress);
+            let opacity = sidebar_opacity(app, right).foreground;
+            let clip = (sidebar_progress == 0.0 && !sidebar_animating(app)
+                && !app.x11_stroke_active() && !app.previewing_sidebars()).then_some(dirty);
             if opacity < 1.0 {
                 draw_with_opacity(app, &mut ctx, sidebar_input_rect(app, right), opacity,
-                    |ctx| draw_sidebar(app, fonts, ctx, right, sidebar_progress));
+                    |ctx| draw_sidebar_region(app, fonts, ctx, right, sidebar_progress, clip));
             } else {
-                draw_sidebar(app, fonts, &mut ctx, right, sidebar_progress);
+                draw_sidebar_region(app, fonts, &mut ctx, right, sidebar_progress, clip);
             }
         }
 
@@ -1783,12 +1792,38 @@ fn draw_launch_piece(app: &App, ctx: &mut Ctx, target: R, visible: R, r: R,
         ctx.tr.pre_translate(r.x as f32, r.y as f32).pre_scale(1.0 / scale, 1.0 / scale), None);
 }
 
-fn draw_sidebar_shell(app: &App, ctx: &mut Ctx, sb: R, held: bool) {
+// Group opacity is applied once to the finished rail. Reduce only the paint
+// behind its labels, so glyphs, page numbers and grips remain easy to find.
+struct SidebarOpacity { foreground: f32, fade: f32, face_fade: f32 }
+
+fn sidebar_opacity(app: &App, right: bool) -> SidebarOpacity {
+    let opacity = if app.toolbar_can_fade() && !app.sidebar_in_use(right) {
+        app.presentation_fade.opacity(right)
+    } else { 1.0 };
+    let fade = if app.toolbar_fade == crate::app::ToolbarFade::Smart { 1.0 - opacity } else { 0.0 };
+    // On a white slide a dark key needs a little more backing behind its
+    // white glyph. Keep the outer housing light in both themes.
+    let face_fade = if app.theme.dark() { 0.54 } else { 0.78 };
+    SidebarOpacity { foreground: opacity + 0.52 * fade, fade, face_fade }
+}
+
+impl SidebarOpacity {
+    fn scale(&self, mut color: Color, factor: f32) -> Color {
+        color.set_alpha(color.alpha() * (1.0 - self.fade * factor));
+        color
+    }
+    fn shell(&self, color: Color) -> Color { self.scale(color, 1.55) }
+    fn face(&self, color: Color) -> Color { self.scale(color, self.face_fade) }
+    fn border(&self, color: Color) -> Color { self.scale(color, 0.42) }
+}
+
+fn draw_sidebar_shell(app: &App, ctx: &mut Ctx, sb: R, held: bool, right: bool) {
     let p = ctx.palette;
     let radius = (sb.w as f32 * 0.27).min(17.0).min(sb.h as f32 / 2.0);
     let rim = if held { p.accent } else { theme::mix(p.border, p.text, 0.22) };
     let shell = if held { p.accent_light } else { p.surface };
-    surface(ctx, sb, radius, alpha(shell, app.sidebar_alpha), c(rim));
+    let layers = sidebar_opacity(app, right);
+    surface(ctx, sb, radius, layers.shell(alpha(shell, app.sidebar_alpha)), layers.border(c(rim)));
     // Keep the housing translucent. Each touch key has its own opaque face.
     if sb.h > app.screen_h && app.screen_h > 16 {
         let travel = (app.screen_h - 12) as f32;
@@ -1832,7 +1867,7 @@ fn draw_launch_sidebar(app: &App, fonts: &Fonts, ctx: &mut Ctx, right: bool) {
         draw_sidebar_tab(app, ctx, right, face, false, 1.0, launch_piece_opacity(target, visible, face));
         return;
     }
-    draw_sidebar_shell(app, ctx, visible, false);
+    draw_sidebar_shell(app, ctx, visible, false, right);
     draw_launch_piece(app, ctx, target, visible, tool_track_rect(app, right).with_paint_margin(),
         |local| draw_tool_track(app, fonts, local, right));
     for (button, r) in expanded_sidebar_buttons(app, right) {
@@ -1846,29 +1881,41 @@ fn draw_launch_sidebar(app: &App, fonts: &Fonts, ctx: &mut Ctx, right: bool) {
 }
 
 fn draw_sidebar(app: &App, fonts: &Fonts, ctx: &mut Ctx, right: bool, progress: f32) {
+    draw_sidebar_region(app, fonts, ctx, right, progress, None);
+}
+
+fn draw_sidebar_region(app: &App, fonts: &Fonts, ctx: &mut Ctx, right: bool, progress: f32, clip: Option<R>) {
     if app.avoid_active && !app.settings_open { return; }
+    // A pressed arrow or page label needs its shell but not every pen tool
+    // on both rails. Moving and preview rails retain their full paint path.
+    let visible = |r: R| clip.is_none_or(|area| overlaps(area, r.with_paint_margin()));
     let drag = app.sidebar_drag.filter(|drag| drag.right == right);
     let held = drag.is_some();
     if progress < 1.0 {
         let sb = expanded_sidebar_rect(app, right);
+        if !visible(sb) { return; }
         let dx = (sb.w + 4) as f32 * progress * if right { 1.0 } else { -1.0 };
         let mut moving = Ctx { palette: app.palette(), pm: &mut *ctx.pm, tr: ctx.tr.pre_translate(dx, 0.0) };
-        draw_sidebar_shell(app, &mut moving, sb, held);
-        draw_tool_track(app, fonts, &mut moving, right);
+        draw_sidebar_shell(app, &mut moving, sb, held, right);
+        if visible(tool_track_rect(app, right)) {
+            draw_tool_track(app, fonts, &mut moving, right);
+        }
         let transition = app.restore_transition.frame().filter(|frame|
             app.drawing_tools.expanded() && !app.drawing_tools.animating()
             && (frame.joined > 0.0 || app.merged_restore()));
         for (k, r) in expanded_sidebar_buttons(app, right) {
             if transition.is_some() && matches!(k, Btn::Clear | Btn::Restore | Btn::Undo) { continue; }
-            if k.tool_mode().is_none() {
+            if k.tool_mode().is_none() && visible(r) {
                 draw_btn(app, fonts, &mut moving, k, right, r);
             }
         }
-        if let Some(frame) = transition {
+        if let Some(frame) = transition.filter(|_| visible(drawing_actions_rect(app, right))) {
             draw_restore_transition(app, fonts, &mut moving, right, frame);
         }
         draw_opening_tools(app, fonts, &mut moving, right);
-        draw_sidebar_pages(app, fonts, &mut moving, right);
+        if app.sidebar_page_visible() && visible(sidebar_page_rect(app, right)) {
+            draw_sidebar_pages(app, fonts, &mut moving, right);
+        }
     }
     if progress > 0.0 {
         let face = sidebar_tab_face(app, right);
@@ -1897,7 +1944,8 @@ fn draw_sidebar_tab(app: &App, ctx: &mut Ctx, right: bool, face: R, held: bool, 
     let p = ctx.palette;
     let mut tab = Ctx { palette: p, pm: &mut tile, tr };
     let radius = (face.w as f32 * 0.22).round();
-    tab.fill_round(R { x: 0, y: 0, ..face }, radius, c(if held { p.accent_light } else { p.paper }));
+    let layers = sidebar_opacity(app, right);
+    tab.fill_round(R { x: 0, y: 0, ..face }, radius, layers.face(c(if held { p.accent_light } else { p.paper })));
 
     let width = ((face.w as f32 * 0.09).clamp(2.0, 3.0) * scale).round() / scale;
     let inset = width * 0.5;
@@ -1907,7 +1955,7 @@ fn draw_sidebar_tab(app: &App, ctx: &mut Ctx, right: bool, face: R, held: bool, 
         let mut stroke = Stroke { width, line_cap: LineCap::Round, ..Default::default() };
         let level = app.sidebar_countdown;
         let track = theme::mix(p.paper, p.border, 0.8);
-        tab.pm.stroke_path(&path, &solid(c(track)), &stroke, tr, None);
+        tab.pm.stroke_path(&path, &solid(layers.border(c(track))), &stroke, tr, None);
         if level > 0 {
             if level < u8::MAX {
                 // Each quadratic corner in rounded_path has a length of 1.623225 × its radius.
@@ -1947,7 +1995,8 @@ fn draw_tool_track(app: &App, fonts: &Fonts, ctx: &mut Ctx, right: bool) {
     let size = track.w - 2 * pad;
     let thumb = R { x: track.x + pad, y: track.y + pad + (position * (first.h + 6) as f32).round() as i32, w: size, h: size };
     let radius = (size as f32 * 0.42).round();
-    surface(ctx, track, radius + pad as f32, c(well), c(p.control_border()));
+    let layers = sidebar_opacity(app, right);
+    surface(ctx, track, radius + pad as f32, layers.face(c(well)), layers.border(c(p.control_border())));
     for (index, (tool, slot)) in segments[1..].iter().enumerate() {
         if *tool == Btn::Eraser && eraser_height < step { continue; }
         // Only separate the two idle tools. Fade the line as the thumb approaches.
@@ -1965,7 +2014,7 @@ fn draw_tool_track(app: &App, fonts: &Fonts, ctx: &mut Ctx, right: bool) {
         Some(_) => (theme::mix(p.accent, p.on_accent, 0.09), theme::mix(rim, p.on_accent, 0.47)),
         None => (p.accent, rim),
     };
-    surface(ctx, thumb, radius, c(fill), c(rim));
+    surface(ctx, thumb, radius, layers.border(c(fill)), layers.border(c(rim)));
     for &(tool, r) in segments {
         if tool != Btn::Eraser || eraser_height == step { draw_btn(app, fonts, ctx, tool, right, r); }
     }
@@ -2103,7 +2152,8 @@ fn draw_btn(app: &App, fonts: &Fonts, ctx: &mut Ctx, k: Btn, right: bool, r: R) 
     let control = Control::Sidebar(k, right);
     let ink = match k {
         Btn::Prev | Btn::Undo if !control_enabled(app, control) => {
-            surface(ctx, r, radius, c(palette.disabled_surface), c(palette.disabled_border));
+            let layers = sidebar_opacity(app, right);
+            surface(ctx, r, radius, layers.face(c(palette.disabled_surface)), layers.border(c(palette.disabled_border)));
             c(palette.disabled_ink)
         }
         Btn::Exit => {
@@ -2621,6 +2671,36 @@ mod tests {
     }
 
     #[test]
+    fn partial_navigation_paint_matches_the_unclipped_rail() {
+        let fonts = Fonts::load();
+        let mut app = App::new(Pixmap::new(1280,900).unwrap(), 1280,900);
+        app.wps_debug = true;
+        app.wps_connected = true;
+        app.wps_page_index = 17;
+        app.wps_page_total = 42;
+        for (mode, scale) in [(0,1.0), (1,1.25), (2,1.5)] {
+            app.set_scale(scale);
+            app.set_tool_mode(mode);
+            app.drawing_tools.settle();
+            for right in [false,true] {
+                for control in [Control::Sidebar(Btn::Next,right), Control::Sidebar(Btn::Prev,right),
+                    Control::PageCount(right)] {
+                    app.press = Some(PressFeedback::new(control));
+                    let r = control_rect(&app,control).unwrap().with_paint_margin();
+                    let (tr,w,h) = region_origin(&app,r.x,r.y,r.x+r.w,r.y+r.h);
+                    let render = |clip| {
+                        let mut pm = Pixmap::new(w,h).unwrap();
+                        let mut ctx = Ctx { palette:app.palette(), pm:&mut pm, tr };
+                        draw_sidebar_region(&app,&fonts,&mut ctx,right,0.0,clip);
+                        pm
+                    };
+                    assert!(render(Some(r)).data() == render(None).data(), "{mode} {control:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn merged_restore_keeps_the_compact_caption_at_native_resolution() {
         let fonts = Fonts::load();
         let app = App::new(Pixmap::new(640, 480).unwrap(), 640, 480);
@@ -2919,6 +2999,7 @@ mod tests {
                 }
                 for expected in [SetHit::Autostart, SetHit::GpuRender, SetHit::ToolbarIconsOnly, SetHit::FadeToolbarDuringShow,
                     #[cfg(unix)] SetHit::X11ReduceWait, #[cfg(unix)] SetHit::X11SkipToolbarRedraw,
+                    SetHit::SmartToolbarFade,
                     SetHit::WpsRemove, SetHit::WpsRegister, SetHit::ProcessBlock, SetHit::PreviewCache, SetHit::ThemeAccent, SetHit::PenTapEnabled,
                     SetHit::Logs, SetHit::SysInfo, SetHit::License, SetHit::Repository, SetHit::Quit, SetHit::Done] {
                     assert!(reached.contains(&expected), "unreachable {expected:?} at {w}x{h}");

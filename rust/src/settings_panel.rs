@@ -1,5 +1,5 @@
 //! Compact settings forms; every visible control shares geometry with hit testing.
-use crate::{app::{App, now_ms}, settings_state::{self as state, DialogHit, PickerHit, Tab},
+use crate::{app::{App, now_ms, ToolbarFade}, settings_state::{self as state, DialogHit, PickerHit, Tab},
     text::Fonts, ui::{self, Ctx, R, SetHit, SliderDef, SliderId},
     ui_theme::{self as theme, c, alpha, Accent, Preference}, ui_icons::{self as icons, Glyph},
     value_input::{self, Target}};
@@ -43,6 +43,7 @@ fn both_backends(app:&App)->bool { app.render_backends.get() == 3 }
 const EXPERIMENTS: &[SetHit] = &[
     #[cfg(unix)] SetHit::X11ReduceWait,
     #[cfg(unix)] SetHit::X11SkipToolbarRedraw,
+    SetHit::SmartToolbarFade,
 ];
 
 fn count(app:&App)->usize {match app.settings_ui.tab {
@@ -307,8 +308,10 @@ fn draw_content(app:&App,fonts:&Fonts,ctx:&mut Ctx,icon:Option<&Pixmap>) {
                     text(ctx,fonts,&format!("#{:06X}",app.theme.accent.rgb()),R {x:sw.x+29,w:sw.w-32,..sw},11.0,palette.text);
                 }
                 (Tab::Appearance,5)=>{
-                    card(ctx,fonts,r,"放映时淡化工具栏","闲置 6 秒后变淡，轻点恢复",62);
-                    toggle(ctx,app,r,ui::Control::Setting(SetHit::FadeToolbarDuringShow),app.fade_toolbar_during_show);
+                    let detail=if app.toolbar_fade==ToolbarFade::Smart {"闲置 6 秒后整栏变淡，开启后关闭智能淡化"}
+                        else {"放映时闲置 6 秒后整栏变淡，轻点恢复"};
+                    card(ctx,fonts,r,"定时淡化工具栏",detail,62);
+                    toggle(ctx,app,r,ui::Control::Setting(SetHit::FadeToolbarDuringShow),app.toolbar_fade==ToolbarFade::Timed);
                 }
                 (Tab::Appearance,6)=>{
                     card(ctx,fonts,r,"工具栏图标模式","只显示图标，不显示文字",62);
@@ -379,6 +382,12 @@ fn draw_content(app:&App,fonts:&Fonts,ctx:&mut Ctx,icon:Option<&Pixmap>) {
                 card(ctx,fonts,r,"减少工具栏重绘",detail,62);
                 toggle(ctx,app,r,ui::Control::Setting(hit),app.x11_writing.skip_toolbar_redraw);
             }
+            SetHit::SmartToolbarFade=>{
+                let detail=if wide {"挡住课件的一侧分层淡化，背景变淡，图标和页码保持清晰"}
+                    else {"挡住课件时分层淡化，保留清晰图标"};
+                card(ctx,fonts,r,"智能淡化工具栏",detail,62);
+                toggle(ctx,app,r,ui::Control::Setting(hit),app.toolbar_fade==ToolbarFade::Smart);
+            }
             SetHit::ClassroomTimer=>{
                 card(ctx,fonts,r,"课堂计时器","启用后左右工具栏显示计时器按钮",62);
                 toggle(ctx,app,r,ui::Control::Setting(hit),app.classroom_timer_enabled);
@@ -417,6 +426,7 @@ fn draw_content(app:&App,fonts:&Fonts,ctx:&mut Ctx,icon:Option<&Pixmap>) {
         else if app.settings_ui.toast_until>now_ms(){app.settings_ui.toast.clone()}
         else if l.pages>1{format!("{} / {}",l.page+1,l.pages)}
         else if app.settings_ui.tab==Tab::Addins {"登记变更后需重新打开 WPS".into()}
+        else if app.settings_ui.tab==Tab::Experimental {"无法判断是否遮挡时，该侧闲置 6 秒后变淡".into()}
         else{"更改即时生效 · 点击数值可输入".into()};
     let dx=if l.pages>1{90}else{0};
     text(ctx,fonts,&caption,R {x:body.x+dx,y:p.y+p.h-50,w:(body.w-96-dx).max(1),h:36},12.0,

@@ -137,6 +137,29 @@ mod tests {
     }
 
     #[test]
+    fn synchronized_page_turn_repaints_only_the_output_with_ink() {
+        let mut desktop = fixture();
+        for output in desktop.outputs.values_mut() {
+            output.app.configure_geometry(1280, 900, 1.0);
+        }
+        for ink in [false, true] {
+            if ink {
+                let projector = desktop.outputs.get_mut("projector").unwrap();
+                crate::paint::stroke_tapered(&mut projector.app, (610, 450), (670, 450), 6, 6);
+            }
+            for output in desktop.outputs.values() { output.rt.begin_batch(); }
+            let laptop = desktop.outputs.get_mut("laptop").unwrap();
+            crate::go_next(&laptop.rt, &mut laptop.app, None);
+            desktop.synchronize("laptop");
+            for (id, output) in &desktop.outputs {
+                assert_eq!(output.app.current_slide, if ink { 3 } else { 2 });
+                assert_eq!(output.rt.dirty.borrow().iter().any(|r| r.contains(640, 450)),
+                    ink && id == "projector", "{id}");
+            }
+        }
+    }
+
+    #[test]
     fn a_cleared_output_keeps_its_own_restore_key() {
         use crate::toolbar::DrawerLayout;
         let mut desktop = fixture();
@@ -251,10 +274,35 @@ mod tests {
                 desktop.press("laptop", x, y, 1);
                 desktop.release("laptop", x, y, 1);
                 assert!(desktop.outputs.values().all(|o| {
-                    let actual = if hit == ToolbarIconsOnly { o.app.toolbar_icons_only } else { o.app.fade_toolbar_during_show };
+                    let actual = if hit == ToolbarIconsOnly { o.app.toolbar_icons_only } else { o.app.toolbar_fade == app::ToolbarFade::Timed };
                     actual == enabled
                 }));
             }
+        }
+    }
+
+    #[test]
+    fn classic_toolbar_fade_switches_replace_each_other_on_every_output() {
+        use crate::{app::ToolbarFade::{Off, Smart, Timed}, settings_state::Tab, ui::SetHit};
+        let mut desktop = fixture();
+        let app = &mut desktop.outputs.get_mut("laptop").unwrap().app;
+        app.configure_geometry(1280, 900, 1.0);
+        app.settings_open = true;
+        for (tab, hit, mode) in [
+            (Tab::Appearance, SetHit::FadeToolbarDuringShow, Timed),
+            (Tab::Experimental, SetHit::SmartToolbarFade, Smart),
+            (Tab::Appearance, SetHit::FadeToolbarDuringShow, Timed),
+            (Tab::Appearance, SetHit::FadeToolbarDuringShow, Off),
+            (Tab::Experimental, SetHit::SmartToolbarFade, Smart),
+            (Tab::Experimental, SetHit::SmartToolbarFade, Off),
+        ] {
+            let app = &mut desktop.outputs.get_mut("laptop").unwrap().app;
+            app.settings_ui.select(tab);
+            let r = crate::ui::control_rect(app, crate::ui::Control::Setting(hit)).unwrap();
+            let (x, y) = (r.x + r.w - 32, r.y + r.h / 2);
+            desktop.press("laptop", x, y, 1);
+            desktop.release("laptop", x, y, 1);
+            assert!(desktop.outputs.values().all(|o| o.app.toolbar_fade == mode), "{hit:?} -> {mode:?}");
         }
     }
 
@@ -285,7 +333,7 @@ struct Controls {
     mode: i32, saved_mode: i32, collapsed_since: Option<Instant>, whiteboard: bool, whiteboard_bg: i32,
     drawing_tools: bool, saved_drawing_tools: bool,
     page: i32, color: usize, pen: usize, eraser: usize, wps: bool, wps_test: bool, linked_show: bool,
-    alpha: u8, scale: f64, fade_toolbar_during_show: bool, toolbar_icons_only: bool,
+    alpha: u8, scale: f64, toolbar_fade: app::ToolbarFade, toolbar_icons_only: bool,
     sidebar_expand_minutes: u32,
     sidebar_startup_position: u8,
     classroom_timer_enabled: bool,
@@ -305,7 +353,7 @@ impl Controls {
             whiteboard_bg: app.whiteboard_bg_index, page: app.current_slide,
             color: app.cur_color, pen: app.cur_pen, eraser: app.cur_eraser,
             wps: app.wps_debug, wps_test: app.wps_test_mode, alpha: app.sidebar_alpha, scale: app.sb_scale,
-            fade_toolbar_during_show: app.fade_toolbar_during_show,
+            toolbar_fade: app.toolbar_fade,
             toolbar_icons_only: app.toolbar_icons_only,
             x11_writing: app.x11_writing,
             linked_show: app.wps_debug && app.wps_connected && app.wps_real_pos > 0,
@@ -363,8 +411,8 @@ impl Controls {
         }
         a.toolbar_icons_only = self.toolbar_icons_only;
         a.x11_writing = self.x11_writing;
-        if a.fade_toolbar_during_show != self.fade_toolbar_during_show {
-            a.fade_toolbar_during_show = self.fade_toolbar_during_show;
+        if a.toolbar_fade != self.toolbar_fade {
+            a.toolbar_fade = self.toolbar_fade;
             a.presentation_fade.reset();
         }
         a.settings_ui.recent.clone_from(&self.recent_colors);
@@ -469,7 +517,20 @@ impl Desktop {
         if controls != self.controls {
             self.controls = controls;
             for (key, output) in self.outputs.iter_mut() {
-                if key != id { self.controls.apply(output); }
+                if key == id { continue; }
+                // When only the page changed, each display can decide from
+                // its own ink whether it needs a full repaint.
+                if output.app.current_slide != self.controls.page
+                    && (self.controls.whiteboard || !self.controls.linked_show) {
+                    let mut local = Controls::read(&output.app);
+                    local.page = self.controls.page;
+                    if local == self.controls {
+                        crate::turn_page(&output.rt, &mut output.app, self.controls.page);
+                        crate::apply_input_shape(&output.rt, &output.app);
+                        continue;
+                    }
+                }
+                self.controls.apply(output);
             }
         }
         self.resolve_drawing_tools_auto_update();
@@ -631,6 +692,7 @@ impl Desktop {
                 }
                 crate::tray::TrayAction::Show => (),
                 crate::tray::TrayAction::Quit => {
+                    if let Some(bridge) = &self.wps { bridge.clear_layout(); }
                     crate::process_block::stop_daemon();
                     std::process::exit(0);
                 }

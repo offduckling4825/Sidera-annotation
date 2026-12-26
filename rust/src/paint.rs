@@ -222,6 +222,7 @@ pub fn stroke_segment(app: &mut App, a: (i32, i32), b: (i32, i32), erase: bool, 
     let tf = scale_tf(app);
     if erase {
         erase_segment(&mut app.canvas, a, b, width, tf);
+        app.ink_may_be_empty |= app.page_has_ink;
     } else {
         app.page_has_ink = true;
         let c = app.pen_color();

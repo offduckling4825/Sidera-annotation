@@ -57,12 +57,13 @@ use std::time::{Duration, Instant};
 
 use tiny_skia::Pixmap;
 
-use crate::app::{now_ms, App};
+use crate::app::{now_ms, App, ToolbarFade};
 use crate::backend::{Backend, IRect, Key};
 use crate::gesture::TouchKind;
 use crate::text::Fonts;
 use crate::ui::{Btn, PopupHit, R, SetHit};
 use crate::wps::{WpsBridge, WpsEvent};
+use crate::wps::slide_layout::LayoutMode;
 
 static INPUT_GROUP_STATE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
@@ -217,6 +218,8 @@ pub struct Ip {
     pub last_touch_pos: (i32, i32),
     pub ignored_touch: HashSet<i32>,
     pub pending_ui: Option<ui::Control>,
+    // Capture the rail even for disabled keys, which have no pending action.
+    pressed_rail: Option<bool>,
     // A swipe can scroll a single-column rail that is taller than its display.
     sidebar_swipe_start: Option<(i32, i32)>,
     pub ui_touch: Option<i32>,
@@ -256,6 +259,7 @@ impl Default for Ip {
             last_touch_pos: (0, 0),
             ignored_touch: HashSet::new(),
             pending_ui: None,
+            pressed_rail: None,
             sidebar_swipe_start: None,
             ui_touch: None,
             rejected_touch: HashSet::new(),
@@ -274,14 +278,13 @@ pub struct Rt {
 }
 
 impl Rt {
-    /// 真正渲染并上屏一个区域
-    fn render(&self, app: &App, r: R) {
+    fn paint_region(&self, app: &App, r: R) -> Option<Pixmap> {
         let x = r.x.max(0);
         let y = r.y.max(0);
         let x2 = (r.x + r.w).min(app.screen_w);
         let y2 = (r.y + r.h).min(app.screen_h);
         if x2 <= x || y2 <= y {
-            return;
+            return None;
         }
         let icon = if app.launch.active() { self.icon_big.as_ref() } else { self.icon.as_ref() };
         let gpu_board = app.whiteboard && self.backend.gpu_active();
@@ -299,17 +302,13 @@ impl Rt {
         } else {
             None
         });
-        if self.backend.gpu_active() {
-            // Conservative compositor path: tiny-skia produces one region
-            // containing ink + UI (+ board annotations), then it is uploaded
-            // once. The split ink/UI textures are kept for later testing but
-            // must not take over until their partial uploads are proven on
-            // every X11/Wayland driver we support.
-            if let Some(pm) = ui::render_region(app, &self.fonts, icon, x, y, x2 - x, y2 - y) {
-                self.backend.present(&pm, x, y);
-            }
-        } else if let Some(pm) = ui::render_region(app, &self.fonts, icon, x, y, x2 - x, y2 - y) {
-            self.backend.present(&pm, x, y);
+        // Keep ink and UI together even on GPU backends until split partial
+        // uploads have been verified across X11 and Wayland drivers.
+        ui::render_region(app, &self.fonts, icon, x, y, x2 - x, y2 - y)
+    }
+    fn render(&self, app: &App, r: R) {
+        if let Some(pm) = self.paint_region(app, r) {
+            self.backend.present(&pm, r.x.max(0), r.y.max(0));
         }
     }
     /// 请求重绘一个区域：批处理模式下只登记脏区，否则立即渲染
@@ -448,7 +447,22 @@ impl Rt {
             window.paint(self, app);
         }
         let rects: Vec<R> = std::mem::take(&mut *self.dirty.borrow_mut());
-        for r in merge_redraw_regions(rects) { self.render(app, r); }
+        let regions = merge_redraw_regions(rects);
+        // X11 software uploads are visible immediately. Prepare both rails
+        // before either upload so a page cut doesn't expose the time spent
+        // rasterizing the other side. Keep the middle of the slide untouched.
+        if regions.len() == 2 && app.toolbar_fade == ToolbarFade::Smart && app.toolbar_can_fade()
+            && !self.backend.gpu_active() && [false, true].into_iter().all(|right| {
+                let r = ui::sidebar_input_rect(app, right);
+                regions.iter().any(|tile| tile.contains(r.x + r.w / 2, r.y + r.h / 2))
+            }) {
+            let tiles = [regions[0], regions[1]].map(|r| (r, self.paint_region(app, r)));
+            for (r, pm) in tiles {
+                if let Some(pm) = pm { self.backend.present(&pm, r.x, r.y); }
+            }
+            return;
+        }
+        for r in regions { self.render(app, r); }
     }
     /// 结束批处理并渲染
     pub fn end_batch(&self, app: &App) {
@@ -666,10 +680,12 @@ fn toggle_timer_panel(rt: &Rt, app: &mut App, right: bool) {
     apply_input_shape(rt, app);
 }
 
-fn over_sidebar(app: &App, x: i32, y: i32) -> bool {
-    [false, true].into_iter().any(|right| ui::sidebar_input_rect(app, right).contains(x, y)
+fn sidebar_at(app: &App, x: i32, y: i32) -> Option<bool> {
+    [false, true].into_iter().find(|&right| ui::sidebar_input_rect(app, right).contains(x, y)
         && !ui::sidebar_hidden_by_stroke(app, right))
 }
+
+fn over_sidebar(app: &App, x: i32, y: i32) -> bool { sidebar_at(app, x, y).is_some() }
 
 /// 悬停和起笔时，只有可见的侧栏接收操作。
 pub fn over_ui(app: &App, x: i32, y: i32) -> bool {
@@ -871,14 +887,17 @@ fn navigation_route(linked_show: bool, bridge_ready: bool, direct_keys: bool) ->
 fn external_navigation(rt: &Rt, app: &mut App, wps: Option<&WpsBridge>, cmd: &str, key: Key) -> bool {
     let connected = app.wps_debug && wps.is_some_and(|w| w.connected());
     if app.wps_connected != connected {
+        let old = [false, true].map(|right| ui::sidebar_input_rect(app, right));
         close_all_popups(rt, app);
         app.wps_connected = connected;
         apply_input_shape(rt, app);
-        rt.redraw_full(app);
+        for (before, right) in old.into_iter().zip([false, true]) {
+            rt.redraw(app, before);
+            rt.redraw(app, ui::sidebar_input_rect(app, right));
+        }
     }
     if connected && rt.wps_foreground() == Some(false) {
         app.wps_navigation_ready = false;
-        rt.redraw_full(app);
         return false;
     }
     match navigation_route(app.wps_debug && wps.is_some_and(|w| w.showing()),
@@ -901,21 +920,70 @@ fn external_navigation(rt: &Rt, app: &mut App, wps: Option<&WpsBridge>, cmd: &st
             crate::wps::wps_log(&format!("[PAGE] {} 未执行：联动未就绪或当前后端需要输入授权", cmd));
         }
     }
-    rt.redraw_full(app);
+    // Queuing NEXT/PREV changes no pixels. Press feedback has its own damage,
+    // and only the position reported by WPS can change the visible ink.
+    if cmd == "EXIT" { rt.redraw_full(app); }
     false
 }
 
+/// What was visible before a page turn, including previews not yet in the cache.
+struct PageDamage {
+    content: bool,
+    restore: bool,
+    undo: bool,
+}
+
+impl PageDamage {
+    fn has_content(app: &App) -> bool {
+        app.page_has_ink || !app.stroke_pts.is_empty() || app.pen_preview.is_some()
+            || app.is_drawing || !app.t_prev_pos.is_empty() || !app.palm_erase_preview.is_empty()
+            || (app.whiteboard && (app.coord.is_some() || app.floating.is_some()
+                || app.select_mode || !app.lasso.is_empty() || app.conic_menu.is_some()))
+    }
+
+    fn before(app: &mut App) -> Self {
+        let restore = app.can_restore_cleared();
+        app.recheck_ink();
+        Self { content: Self::has_content(app), restore, undo: app.can_undo() }
+    }
+
+    fn redraw(self, rt: &Rt, app: &App) {
+        if self.content || Self::has_content(app) {
+            rt.redraw_full(app);
+            return;
+        }
+        // WPS updates its page labels separately, even on an animation step.
+        // A cleared page can have a Restore button with no ink on screen.
+        let restore_changed = self.restore != app.can_restore_cleared();
+        if !app.collapsed {
+            for right in [false, true] {
+                if restore_changed || self.undo != app.can_undo() {
+                    rt.redraw(app, ui::drawing_actions_rect(app, right).with_paint_margin());
+                }
+                if app.whiteboard { rt.redraw(app, ui::sidebar_page_rect(app, right)); }
+            }
+        }
+        if restore_changed && app.eraser_popup_visible {
+            rt.redraw(app, ui::eraser_popup_rect(app).with_paint_margin());
+        }
+        if app.page_picker.is_some() { rt.redraw(app, ui::page_picker_rect(app)); }
+        if app.whiteboard {
+            let w = ui::whiteboard_bar_rect(app).x;
+            rt.redraw(app, R { x: 0, y: app.screen_h - 48, w, h: 48 });
+        }
+    }
+}
+
+fn turn_page(rt: &Rt, app: &mut App, page: i32) {
+    let damage = PageDamage::before(app);
+    app.switch_page(page);
+    damage.redraw(rt, app);
+}
+
 pub fn go_prev(rt: &Rt, app: &mut App, wps: Option<&WpsBridge>) {
-    if app.whiteboard {
-        app.switch_page((app.current_slide - 1).max(1));
-        rt.redraw_full(app);
-        return;
+    if app.whiteboard || external_navigation(rt, app, wps, "PREV", Key::Up) {
+        turn_page(rt, app, (app.current_slide - 1).max(1));
     }
-    if !external_navigation(rt, app, wps, "PREV", Key::Up) {
-        return;
-    }
-    app.switch_page((app.current_slide - 1).max(1));
-    rt.redraw_full(app);
 }
 
 fn open_page_picker(rt: &Rt, app: &mut App, right: bool) {
@@ -943,8 +1011,7 @@ fn commit_page_picker(rt: &Rt, app: &mut App, wps: Option<&WpsBridge>) {
     if total != live_total || source != live_source || page == current { return; }
     match source {
         page_picker::Source::Whiteboard => {
-            app.switch_page(page);
-            rt.redraw_full(app);
+            turn_page(rt, app, page);
         }
         page_picker::Source::Wps(epoch) => {
             // A single absolute command; real WPS state moves the ink cache.
@@ -1011,21 +1078,13 @@ fn animate_process_scroll(app: &mut App, target: usize) {
 }
 
 pub fn go_next(rt: &Rt, app: &mut App, wps: Option<&WpsBridge>) {
-    if app.whiteboard {
-        let mut p = app.current_slide + 1;
-        if p > app::CACHE_BOARD {
-            p = 1;
-            app.wb_limit_msg_until = now_ms() + 3000;
-        }
-        app.switch_page(p);
-        rt.redraw_full(app);
-        return;
+    if app.whiteboard && app.current_slide >= app::CACHE_BOARD {
+        app.wb_limit_msg_until = now_ms() + 3000;
+        turn_page(rt, app, 1);
+        rt.redraw(app, ui::board_wrap_rect(app));
+    } else if app.whiteboard || external_navigation(rt, app, wps, "NEXT", Key::Down) {
+        turn_page(rt, app, app.current_slide + 1);
     }
-    if !external_navigation(rt, app, wps, "NEXT", Key::Down) {
-        return;
-    }
-    app.switch_page(app.current_slide + 1);
-    rt.redraw_full(app);
 }
 
 fn presentation_action_for(
@@ -1641,10 +1700,19 @@ pub fn handle_settings_hit(rt: &Rt, app: &mut App, hit: SetHit) {
             }
         }
         SetHit::Theme(preference) => { save_theme_selection(app, ui_theme::Theme { preference, ..app.theme }); }
-        SetHit::FadeToolbarDuringShow => {
-            let old = app.fade_toolbar_during_show;
-            app.settings_ui.begin_toggle(ui::Control::Setting(hit), old);
-            app.fade_toolbar_during_show = !old;
+        SetHit::FadeToolbarDuringShow | SetHit::SmartToolbarFade => {
+            let mode = if hit == SetHit::SmartToolbarFade { ToolbarFade::Smart } else { ToolbarFade::Timed };
+            let old = app.toolbar_fade;
+            app.settings_ui.begin_toggle(ui::Control::Setting(hit), old == mode);
+            app.toolbar_fade = if old == mode { ToolbarFade::Off } else { mode };
+            if old != ToolbarFade::Off && old != mode {
+                let state = &mut app.settings_ui;
+                state.notify(if old == ToolbarFade::Smart {
+                    "已关闭智能淡化"
+                } else {
+                    "已关闭定时淡化"
+                });
+            }
             app.presentation_fade.reset();
             app::save_settings(app);
         }
@@ -1988,7 +2056,7 @@ pub fn on_press(
     // The press that started a drag owns it until release. A second button
     // must not replace it with a pending click and consume that release.
     if ip.pending_ui.is_some() || ip.slider.is_some() || ip.dragging || ip.picker_drag.is_some() || ip.panel_scroll.is_some() { return; }
-    if button == 1 { wake_toolbar_at(rt, app, x, y); }
+    if button == 1 { ip.pressed_rail = wake_toolbar_at(rt, app, x, y); }
     if button==1 && !app.show_input_group_prompt && app.settings_ui.editor.is_some()
         && !value_input::controls(app).iter().any(|(_,r)|r.contains(x,y)) {
         value_input_key(rt,app,value_input::Key::Enter);
@@ -2089,6 +2157,7 @@ fn activate_press(
         if let Some(h) = ui::confirm_hit(app, x, y) {
             match h {
                 ui::ConfirmHit::Yes => {
+                    if let Some(bridge) = wps { bridge.clear_layout(); }
                     process_block::stop_daemon();
                     std::process::exit(0);
                 }
@@ -2737,8 +2806,12 @@ pub fn on_motion(rt: &Rt, app: &mut App, ip: &mut Ip, x: i32, y: i32) {
 }
 
 pub fn on_release(rt: &Rt, app: &mut App, ip: &mut Ip, wps: Option<&WpsBridge>, x: i32, y: i32, button: u8) {
-    if button == 1 && (ip.dragging || matches!(ip.pending_ui, Some(ui::Control::Sidebar(..) | ui::Control::PageCount(_)))) {
-        wake_toolbar(rt, app);
+    if button == 1 {
+        // A finger may slide off the key before release. Restart the idle timer
+        // for the pressed rail, even if the other rail is under the pointer now.
+        if let Some(right) = ip.pressed_rail.take() {
+            wake_toolbar(rt, app, right);
+        }
     }
     if button == 4 || button == 5 { return; }
     if button != 1 && (ip.panel_scroll.is_some() || ip.picker_drag.is_some()) { return; }
@@ -3065,6 +3138,8 @@ pub struct Timers {
     undo_available: bool,
     last_wps: Instant,
     unlinked_wps_fullscreen: bool,
+    layout_mode: LayoutMode,
+    slide_viewport: Option<IRect>,
     last_foreground: Instant,
     last_avoid: Instant,
     foreground: Option<bool>,
@@ -3076,6 +3151,8 @@ impl Timers {
             undo_available: false,
             last_wps: Instant::now() - Duration::from_secs(10),
             unlinked_wps_fullscreen: false,
+            layout_mode: LayoutMode::Off,
+            slide_viewport: None,
             last_foreground: Instant::now() - Duration::from_secs(10),
             last_avoid: Instant::now() - Duration::from_secs(10),
             foreground: None,
@@ -3303,20 +3380,33 @@ fn redraw_toolbar_opacity(rt: &Rt, app: &App) {
     }
 }
 
-fn wake_toolbar(rt: &Rt, app: &mut App) {
-    if app.presentation_fade.reset() { redraw_toolbar_opacity(rt, app); }
+fn wake_toolbar_at(rt: &Rt, app: &mut App, x: i32, y: i32) -> Option<bool> {
+    if !app.toolbar_can_fade() { return None; }
+    let right = sidebar_at(app, x, y)?;
+    wake_toolbar(rt, app, right);
+    Some(right)
 }
 
-fn wake_toolbar_at(rt: &Rt, app: &mut App, x: i32, y: i32) {
-    if app.fade_toolbar_during_show && over_sidebar(app, x, y) {
-        wake_toolbar(rt, app);
+fn wake_toolbar(rt: &Rt, app: &mut App, right: bool) {
+    if app.presentation_fade.wake(right) {
+        rt.redraw_overlay(app, ui::sidebar_input_rect(app, right).with_paint_margin());
     }
 }
 
-fn tick_toolbar_fade(rt: &Rt, app: &mut App, ip: &Ip, showing: bool, now: Instant) {
-    let eligible = showing && app.toolbar_can_fade()
-        && !ip.dragging && ip.pending_ui.is_none() && ip.ui_touch.is_none();
-    if app.presentation_fade.advance_at(eligible, now) { redraw_toolbar_opacity(rt, app); }
+fn update_toolbar_fade(rt: &Rt, app: &mut App, ip: &Ip, showing: bool,
+    slide: Option<toolbar::SlideCoverage>, now: Instant) {
+    if !showing || !app.toolbar_can_fade() {
+        if app.presentation_fade.reset() { redraw_toolbar_opacity(rt, app); }
+        return;
+    }
+    let held = [false, true].map(|right| ip.pressed_rail == Some(right) || app.sidebar_in_use(right));
+    let slide = if app.toolbar_fade == ToolbarFade::Smart { slide } else { None };
+    let changed = app.presentation_fade.advance(slide, held, now);
+    for (right, dirty) in [false, true].into_iter().zip(changed) {
+        if dirty {
+            rt.redraw_overlay(app, ui::sidebar_input_rect(app, right).with_paint_margin());
+        }
+    }
 }
 
 pub fn tick_shared(rt: &Rt, app: &mut App, ip: &mut Ip,
@@ -3417,7 +3507,8 @@ pub fn tick_shared(rt: &Rt, app: &mut App, ip: &mut Ip,
     // Limit X11 round trips in the periodic repaint path. User actions also
     // check focus directly so they cannot use stale navigation availability.
     let was_visible = t.foreground != Some(false);
-    if t.last_foreground.elapsed() >= Duration::from_millis(250) {
+    let refresh_foreground = t.last_foreground.elapsed() >= Duration::from_millis(250);
+    if refresh_foreground {
         t.last_foreground = Instant::now();
         t.foreground = rt.wps_foreground();
         let now_visible = t.foreground != Some(false);
@@ -3476,10 +3567,9 @@ pub fn tick_shared(rt: &Rt, app: &mut App, ip: &mut Ip,
     // WPS 事件（真实页号 / 放映开始）
     // 后台放映的开始/翻页事件不切换当前画布；结束事件仍处理，避免残留放映状态。
     {
-        // Several WPS events can arrive in one tick (begin + position, or a
-        // burst of page changes). Repaint the full canvas once at the end
-        // instead of once per event.
-        let mut repaint = false;
+        // Only the first and last states of a burst reach the display.
+        let mut damage = None;
+        let mut began = false;
         for ev in update.events.iter().cloned() {
             if !wps_visible && !matches!(ev, WpsEvent::SlideshowEnd) {
                 continue;
@@ -3494,7 +3584,7 @@ pub fn tick_shared(rt: &Rt, app: &mut App, ip: &mut Ip,
                     } else {
                         app.current_slide = pos;
                     }
-                    repaint = true;
+                    began = true;
                 }
                 WpsEvent::SlideshowEnd => {
                     t.unlinked_wps_fullscreen = false;
@@ -3507,6 +3597,7 @@ pub fn tick_shared(rt: &Rt, app: &mut App, ip: &mut Ip,
                         continue;
                     }
                     if app.current_slide == pos && app.wps_real_pos == pos { continue; }
+                    damage.get_or_insert_with(|| PageDamage::before(app));
                     let had_page = app.wps_real_pos > 0;
                     app.wps_real_pos = pos;
                     if had_page {
@@ -3518,11 +3609,11 @@ pub fn tick_shared(rt: &Rt, app: &mut App, ip: &mut Ip,
                     if matches!(ev, WpsEvent::ToolbarPos(_)) {
                         app.drawing_tools.defer_toolbar_turn_at(Instant::now());
                     }
-                    repaint = true;
                 }
             }
         }
-        if repaint { rt.redraw_full(app); }
+        if began { rt.redraw_full(app); }
+        else if let Some(change) = damage { change.redraw(rt, app); }
     }
 
     // The targeted EXIT is executed by the add-in. An older add-in ignores an
@@ -3592,8 +3683,7 @@ pub fn tick_shared(rt: &Rt, app: &mut App, ip: &mut Ip,
     if app.wps_debug && wps_visible && !app.whiteboard {
         if let Some(pos) = wps_bridge.and_then(WpsBridge::position_for_resync) {
             if app.current_slide != pos {
-                app.switch_page(pos);
-                rt.redraw_full(app);
+                turn_page(rt, app, pos);
             }
             app.wps_real_pos = pos;
         }
@@ -3611,10 +3701,7 @@ pub fn tick_shared(rt: &Rt, app: &mut App, ip: &mut Ip,
     } else {
         ui::PresentationAction::Escape
     };
-    if app.wps_navigation_ready != navigation_ready {
-        app.wps_navigation_ready = navigation_ready;
-        rt.redraw_full(app);
-    }
+    app.wps_navigation_ready = navigation_ready;
     let preview_changed = !app.whiteboard && (app.presentation_action == ui::PresentationAction::End)
         != (action == ui::PresentationAction::End);
     let old_picker = (preview_changed && app.page_picker.is_some()).then(|| ui::page_picker_rect(app));
@@ -3641,7 +3728,37 @@ pub fn tick_shared(rt: &Rt, app: &mut App, ip: &mut Ip,
     if app.screenshot_feedback.advance_at(presentation_frame) && !app.collapsed {
         for right in [false, true] { rt.redraw_control(app, ui::Control::Sidebar(Btn::Screenshot, right)); }
     }
-    tick_toolbar_fade(rt, app, ip, linked_show || t.unlinked_wps_fullscreen, presentation_frame);
+    // A single slide layout serves all outputs. Reproject locally when the
+    // toolbar is moved, resized, expanded or tucked away.
+    let mode = if app.toolbar_fade != ToolbarFade::Smart || !app.wps_debug || !update.connected {
+        LayoutMode::Off
+    } else if app.whiteboard || !linked_show {
+        LayoutMode::Paused
+    } else {
+        LayoutMode::Active
+    };
+    // Suspend once when the whiteboard takes focus. A paused show can still
+    // transition to Off if the user disables smart fading on the board.
+    let active = mode == LayoutMode::Active;
+    let layout = wps_bridge.filter(|_| active || mode != t.layout_mode).and_then(|w| w.slide_layout(mode));
+    if active && (t.layout_mode != LayoutMode::Active || refresh_foreground) {
+        t.slide_viewport = rt.backend.slide_viewport();
+    }
+    t.layout_mode = mode;
+    let covered = layout.zip(t.slide_viewport).map(|(snapshot, area)| {
+        use toolbar::SlideCoverage::{Pending, Ready};
+        if snapshot.pending { return Pending(snapshot.position); }
+        let Some(layout) = snapshot.layout else {
+            return Ready(snapshot.position, snapshot.step, [toolbar::Coverage::Unknown; 2]);
+        };
+        let rails = [false, true].map(|right| {
+            let r = if app.collapsed { ui::sidebar_tab_face(app, right) } else { ui::sidebar_rect(app, right) };
+            R { x: r.x - area.x, y: r.y - area.y, ..r }
+        });
+        Ready(snapshot.position, snapshot.step, layout.coverage_at(area.w, area.h, rails, snapshot.elapsed_ms))
+    });
+    let on_output = (linked_show || t.unlinked_wps_fullscreen) && (!active || t.slide_viewport.is_some());
+    update_toolbar_fade(rt, app, ip, on_output, covered, presentation_frame);
     if app.tool_selector.advance_at(presentation_frame) && !ui::sidebar_animating(app) {
         redraw_tool_tracks(rt, app);
     }
@@ -3676,7 +3793,7 @@ pub fn tick_shared(rt: &Rt, app: &mut App, ip: &mut Ip,
     // 白板上限提示到点重绘
     if app.wb_limit_msg_until != 0 && now_ms() > app.wb_limit_msg_until {
         app.wb_limit_msg_until = 0;
-        rt.redraw_full(app);
+        rt.redraw(app, ui::board_wrap_rect(app));
     }
     if app.log_cleared_until != 0 && now_ms() > app.log_cleared_until {
         app.log_cleared_until = 0;

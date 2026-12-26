@@ -686,6 +686,7 @@ fn run_application() -> Result<(), Box<dyn std::error::Error>> {
                     rt.redraw_full(&app);
                 }
                 tray::TrayAction::Quit => {
+                    if let Some(bridge) = &wps_bridge { bridge.clear_layout(); }
                     process_block::stop_daemon();
                     std::process::exit(0);
                 }

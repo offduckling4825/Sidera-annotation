@@ -161,6 +161,7 @@ struct GnomePlat {
     cursor_dirty: Cell<bool>,
     commands: RefCell<VecDeque<Value>>, fullscreen: Cell<bool>,
     wps_presentation: Cell<bool>,
+    slide_monitor: Cell<Option<u32>>,
     keyboard: bool, hotkey: bool,
 }
 impl GnomePlat {
@@ -173,6 +174,7 @@ impl GnomePlat {
             cursor: Cell::new(crate::cursor::ToolCursor::Inherit), cursor_dirty: Cell::new(false),
             commands: RefCell::new(VecDeque::new()), fullscreen: Cell::new(false),
             wps_presentation: Cell::new(false),
+            slide_monitor: Cell::new(None),
             keyboard: capabilities["keyboard"] == true, hotkey: capabilities["hotkey"] == true }
     }
     fn configure(&self, monitor: Monitor) {
@@ -189,6 +191,7 @@ impl GnomePlat {
         self.cursor_dirty.set(self.tool_cursor);
         self.commands.borrow_mut().clear();
         self.wps_presentation.set(false);
+        self.slide_monitor.set(None);
     }
     fn command(&self, mut value: Value) {
         let m = self.monitor.borrow(); value["generation"] = json!(m.generation); value["index"] = json!(m.index);
@@ -207,6 +210,11 @@ impl Backend for GnomePlat {
     fn grab_hotkey(&self) -> bool { self.hotkey }
     fn is_presentation_fullscreen(&self) -> bool { self.fullscreen.get() }
     fn presentation_foreground(&self) -> Option<bool> { Some(self.wps_presentation.get()) }
+    fn slide_viewport(&self) -> Option<IRect> {
+        let m = self.monitor.borrow();
+        if self.slide_monitor.get().is_some_and(|id| id != m.index) { return None; }
+        Some(IRect::new(0, 0, m.w, m.h))
+    }
     fn can_inject_keys_without_prompt(&self) -> bool { self.keyboard }
     fn screenshot(&self) -> Option<(Vec<u8>, u32, u32)> { None }
     fn request_screenshot(&self, folder: &str, stem: &str) -> bool {
@@ -350,6 +358,7 @@ pub fn run(prepared: Prepared, fonts: Fonts, icon: Option<Pixmap>, icon_big: Opt
                     let backend = output.rt.backend.as_any().downcast_ref::<GnomePlat>().unwrap();
                     backend.fullscreen.set(wps_fullscreen);
                     backend.wps_presentation.set(wps_focused);
+                    backend.slide_monitor.set(value["fullscreen"].as_u64().and_then(|id| u32::try_from(id).ok()));
                 }
                 continue;
             }
@@ -438,6 +447,23 @@ mod tests {
         assert_eq!(backend.commands.borrow_mut().pop_front(), Some(json!({
             "type":"screenshot", "folder":"PPT放映时截图", "stem":stem, "index":1, "generation":8
         })));
+    }
+
+    #[test]
+    fn only_project_onto_the_slide_monitor_without_changing_shared_focus() {
+        let m = Monitor { id: "panel".into(), index: 1, generation: 1, w: 1440, h: 900, scale: 1.25 };
+        let transport = Transport { sender: std::sync::mpsc::sync_channel(1).0,
+            broken: Arc::new(AtomicBool::new(false)) };
+        let backend = GnomePlat::new(m, transport, &json!({}));
+        backend.wps_presentation.set(true);
+        backend.slide_monitor.set(Some(0));
+        assert!(backend.slide_viewport().is_none());
+        assert_eq!(backend.presentation_foreground(), Some(true));
+        for id in [Some(1), None] {
+            backend.slide_monitor.set(id);
+            let area = backend.slide_viewport().unwrap();
+            assert_eq!((area.x, area.y, area.w, area.h), (0, 0, 1440, 900));
+        }
     }
 
     #[test]
