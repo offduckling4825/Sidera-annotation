@@ -51,7 +51,7 @@ pub trait Backend: 'static {
     /// 全屏截图，返回 RGBA
     fn screenshot(&self) -> Option<(Vec<u8>, u32, u32)>;
     /// 后端自己处理异步截图；true 表示请求已受理。
-    fn request_screenshot(&self) -> bool { false }
+    fn request_screenshot(&self, _folder: &str, _stem: &str) -> bool { false }
     fn description(&self) -> &'static str { "X11" }
     /// 是否处于办公软件全屏放映
     fn is_presentation_fullscreen(&self) -> bool;

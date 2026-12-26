@@ -209,7 +209,10 @@ impl Backend for GnomePlat {
     fn presentation_foreground(&self) -> Option<bool> { Some(self.wps_presentation.get()) }
     fn can_inject_keys_without_prompt(&self) -> bool { self.keyboard }
     fn screenshot(&self) -> Option<(Vec<u8>, u32, u32)> { None }
-    fn request_screenshot(&self) -> bool { self.command(json!({"type":"screenshot"})); true }
+    fn request_screenshot(&self, folder: &str, stem: &str) -> bool {
+        self.command(json!({"type":"screenshot", "folder":folder, "stem":stem}));
+        true
+    }
     fn fake_key(&self, key: Key) {
         if self.keyboard {
             self.command(json!({"type":"key", "key":format!("{key:?}"),
@@ -424,6 +427,19 @@ mod tests {
         drop(server);
         assert!(read_hello(&mut client).unwrap_err().to_string().contains("断开"));
     }
+    #[test]
+    fn screenshot_command_keeps_the_original_folder_and_slide_name() {
+        let m = Monitor { id: "panel".into(), index: 1, generation: 8, w: 1440, h: 900, scale: 1.25 };
+        let transport = Transport { sender: std::sync::mpsc::sync_channel(1).0,
+            broken: Arc::new(AtomicBool::new(false)) };
+        let backend = GnomePlat::new(m, transport, &json!({}));
+        let stem = "2026-12-26_10-18-05_一次函数_第12页";
+        assert!(backend.request_screenshot("PPT放映时截图", stem));
+        assert_eq!(backend.commands.borrow_mut().pop_front(), Some(json!({
+            "type":"screenshot", "folder":"PPT放映时截图", "stem":stem, "index":1, "generation":8
+        })));
+    }
+
     #[test]
     fn rejects_duplicate_and_unbounded_monitors() {
         let monitor = json!({"id":"DP-1", "index":0,"width":1920,"height":1080,"scale":1.25});

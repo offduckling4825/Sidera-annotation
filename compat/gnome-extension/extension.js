@@ -12,6 +12,7 @@ import {Peer, listen} from './bridge.js';
 import {chromeParameters} from './chrome.js';
 import {closesWhiteboard, keyText} from './keyboard.js';
 import {isWpsPresentation} from './presentation.js';
+import {saveScreenshot} from './screenshot.js';
 
 const TILE = 256;
 const MAX_PIXELS = 67108864;
@@ -593,7 +594,7 @@ export default class SideraNative extends Extension {
         case 'end': output?.end(); break;
         case 'input': output?.input(message.rects, message.full, message.whiteboard === true); break;
         case 'text_input': output?.textInput(message.enabled); break;
-        case 'screenshot': if (this.active()) this.screenshot(); break;
+        case 'screenshot': if (this.active()) this.screenshot(message); break;
         case 'key': {
             if (!this.active()) break;
             if ((message.presentationOnly || message.key === 'StartShow') && !this.wpsForeground()) break;
@@ -633,7 +634,7 @@ export default class SideraNative extends Extension {
         }
     }
 
-    screenshot() {
+    screenshot(message) {
         if (this.shooting) return;
         this.shooting = true;
         for (const output of this.outputs.values()) output.hideCursor();
@@ -648,14 +649,7 @@ export default class SideraNative extends Extension {
                 const bytes = stream.steal_as_bytes();
                 if (!this.enabled || this.peer !== peer || !this.active()) return;
                 St.Clipboard.get_default().set_content(St.ClipboardType.CLIPBOARD, 'image/png', bytes);
-                const directory = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) ?? GLib.get_home_dir();
-                const name = `Sidera-${GLib.DateTime.new_now_local().format('%Y%m%d-%H%M%S')}-${GLib.uuid_string_random().slice(0, 8)}.png`;
-                const path = GLib.build_filenamev([directory, name]);
-                const file = Gio.File.new_for_path(path);
-                await new Promise((resolve, reject) => file.replace_contents_bytes_async(bytes, null, false,
-                    Gio.FileCreateFlags.PRIVATE, null, (f, response) => {
-                        try { f.replace_contents_finish(response); resolve(); } catch (e) { reject(e); }
-                    }));
+                const path = await saveScreenshot(message, bytes, Gio, GLib);
                 if (this.peer === peer) peer.send({type: 'screenshot', path});
             } catch (e) {
                 console.warn(`Sidera screenshot: ${e.message}`);

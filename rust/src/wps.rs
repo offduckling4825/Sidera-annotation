@@ -63,6 +63,8 @@ struct SourceState {
     /// Stable document fingerprint reported by the add-in (`doc=`). Unlike the
     /// per-window `deck` epoch, duplicate windows of the same document agree.
     doc: i32,
+    // Optional percent-encoded leaf name. Decode only when taking a screenshot.
+    slide_file: Option<String>,
     seen: i64,
     /// A window that contradicted the active presentation is ignored until it
     /// emits a slide-change event (proof that it is the window being presented).
@@ -831,6 +833,10 @@ fn handle_line(shared: &Arc<Mutex<WpsShared>>, raw: &str) {
         // Unlike page numbers, zero is meaningful here. Missing or negative
         // click indices mean that this add-in cannot confirm the first step.
         source.click = click;
+        let file = extract_str(line, "file=").filter(|v| pos > 0 && v.len() <= 3072);
+        if source.slide_file.as_deref() != file {
+            source.slide_file = file.map(str::to_owned);
+        }
         if next_deck > 0 { source.deck = next_deck; }
         if doc > 0 { source.doc = doc; }
     }
@@ -930,6 +936,7 @@ fn handle_line(shared: &Arc<Mutex<WpsShared>>, raw: &str) {
         s.primary.clear();
         for (key, source) in s.sources.iter_mut() {
             source.pos = -1;
+            source.slide_file = None;
             // After a real end, other windows must not restart the show by
             // repeating a stale SlideShowState; only a new slide event may.
             if key != &sid { source.passive = true; }
@@ -1395,6 +1402,18 @@ impl WpsBridge {
         self.position().is_some()
     }
 
+    /// Read the name and original slide number from the same active show.
+    /// The show position can differ from the slide number in a custom show.
+    pub(crate) fn screenshot_slide(&self) -> Option<(Option<String>, i32)> {
+        let s = self.shared.lock().unwrap();
+        if !s.connected || now_ms() - s.last_seen > 3000 || s.real_pos <= 0 || s.whiteboard {
+            return None;
+        }
+        let file = s.sources.get(&s.primary).filter(|src| !src.passive && src.pos == s.real_pos)
+            .and_then(|src| src.slide_file.as_deref()).map(percent_decode);
+        Some((file, if s.test_mode { s.page_index } else { -1 }))
+    }
+
     /// Read only the presenting window. Animation steps never emit page events.
     pub(crate) fn at_show_start(&self) -> bool {
         let s = self.shared.lock().unwrap();
@@ -1571,6 +1590,30 @@ impl WpsBridge {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn screenshot_name_follows_the_presenting_window_and_original_slide() {
+        let bridge = WpsBridge::from_listener(TcpListener::bind(("127.0.0.1", 0)).unwrap());
+        {
+            let mut s = bridge.shared.lock().unwrap();
+            s.connected = true;
+            s.last_seen = now_ms();
+        }
+        let send = |msg| handle_line(&bridge.shared, msg);
+        send("EVENT SlideShowBegin pos=2 page=12 total=20 file=%E8%AF%BE%20%2B%20A.pptx doc=1 sid=show");
+        send("EVENT SlideShowState pos=3 page=4 total=10 file=inactive.pptx doc=2 sid=other");
+        assert_eq!(bridge.screenshot_slide(), Some((Some("课 + A.pptx".into()), 12)));
+        bridge.set_test_mode(false);
+        send("EVENT SlideShowNextSlide pos=3 file=Lesson.dps doc=1 sid=show");
+        assert_eq!(bridge.screenshot_slide(), Some((Some("Lesson.dps".into()), -1)));
+        send("EVENT SlideShowState pos=3 doc=5 sid=show");
+        assert_eq!(bridge.screenshot_slide(), Some((None, -1)));
+        send("EVENT SlideShowEnd pos=-1 sid=show");
+        assert!(bridge.screenshot_slide().is_none());
+        send("EVENT SlideShowBegin pos=1 file=new.pptx sid=show");
+        bridge.shared.lock().unwrap().last_seen -= 4000;
+        assert!(bridge.screenshot_slide().is_none());
+    }
 
     #[test]
     fn show_start_uses_the_active_windows_step_even_without_page_counters() {
