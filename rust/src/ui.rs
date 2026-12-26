@@ -2121,15 +2121,21 @@ fn draw_btn_content(app: &App, fonts: &Fonts, ctx: &mut Ctx, k: Btn, right: bool
         Btn::Cursor => (Glyph::Cursor, None), Btn::Pen => (Glyph::Pen, None), Btn::Eraser => (Glyph::Eraser, None),
         Btn::Prev => (Glyph::Up, None), Btn::Next => (Glyph::Down, None),
         Btn::Screenshot if saved => (Glyph::Check, Some("已保存")),
-        Btn::Screenshot => (Glyph::Screenshot, Some("截图")),
+        Btn::Screenshot if app.toolbar_icons_only => (Glyph::Screenshot, None),
+        Btn::Screenshot => (Glyph::ScreenshotCompact, Some("截图")),
         Btn::Clear => (Glyph::Trash, Some("清空")), Btn::Restore => (Glyph::Restore, Some("恢复")),
         Btn::Undo => (Glyph::Undo, Some("撤销")),
         Btn::Whiteboard if app.whiteboard => (Glyph::CloseBoard, Some("退出")),
         Btn::Whiteboard => (Glyph::Board, Some("白板")),
         Btn::ClassroomTimer => (Glyph::Clock, Some("计时器")),
     };
-    let growth = if k == Btn::Restore { (r.h - r.w) as f32 / (r.w + 6) as f32 } else { 0.0 };
-    if let Some(label) = caption.filter(|_| !app.toolbar_icons_only || saved) {
+    let caption = caption.filter(|_| !app.toolbar_icons_only || saved);
+    draw_sidebar_glyph(app, fonts, ctx, r, glyph, caption, ink);
+}
+
+fn draw_sidebar_glyph(app: &App, fonts: &Fonts, ctx: &mut Ctx, r: R, glyph: Glyph, caption: Option<&str>, ink: Color) {
+    let growth = if matches!(glyph, Glyph::Restore) { (r.h - r.w) as f32 / (r.w + 6) as f32 } else { 0.0 };
+    if let Some(label) = caption {
         // Only the icon and spacing grow. Both sizes of Restore share the
         // original caption, font size, colour and pixel snapping.
         let base = r.h.min(r.w);
@@ -2146,7 +2152,7 @@ fn draw_btn_content(app: &App, fonts: &Fonts, ctx: &mut Ctx, k: Btn, right: bool
         ctx.text_center(fonts, bottom, label, fitted, ink);
         return;
     }
-    let factor = if k == Btn::Eraser {
+    let factor = if matches!(glyph, Glyph::Eraser) {
         let last = crate::app::ERASER_SIZES.len() - 1;
         0.86 + 0.26 * app.cur_eraser.min(last) as f32 / last as f32
     } else { 1.0 + 0.18 * growth };
@@ -2167,21 +2173,20 @@ fn draw_presentation_button(app: &App, fonts: &Fonts, ctx: &mut Ctx, right: bool
     button_surface(app, ctx, Control::Sidebar(Btn::Exit, right), r, radius,
         blend([palette.paper, palette.success, palette.danger_light]),
         blend([palette.control_border(), palette.success, palette.danger]));
-    // Fade through: only one label is visible, so Esc and the two-line Chinese
-    // captions never overlap. Deriving opacity from the same sampled weights
-    // also keeps interrupted transitions continuous, on both sidebars.
-    for (index, (label, glyph, ink, factor)) in [
-        ("Esc", None, palette.text, 0.43),
-        ("开始\n放映", Some(Glyph::StartShow), palette.on_success, 0.36),
-        ("结束\n放映", Some(Glyph::EndShow), palette.danger, 0.36),
+    // Fade the icon and caption together, even when the action changes mid-transition.
+    for (index, (label, glyph, ink)) in [
+        ("Esc", None, palette.text),
+        ("播放", Some(Glyph::StartShow), palette.on_success),
+        ("结束", Some(Glyph::EndShow), palette.danger),
     ].into_iter().enumerate() {
         let opacity = (2.0 * weights[index] - 1.0).clamp(0.0, 1.0);
         if opacity <= 0.0 { continue; }
         let ink = alpha(ink, (255.0 * opacity).round() as u8);
-        if let Some(glyph) = glyph.filter(|_| app.toolbar_icons_only) {
-            centered_glyph(ctx, glyph, r, app.sb_icon() as f32, ink, ink);
+        if let Some(glyph) = glyph {
+            let caption = (!app.toolbar_icons_only).then_some(label);
+            draw_sidebar_glyph(app, fonts, ctx, r, glyph, caption, ink);
         } else {
-            ctx.text_multiline_center(fonts, r, label, (app.sb_btn() as f32 * factor).round().max(9.0), ink);
+            ctx.text_multiline_center(fonts, r, label, (app.sb_btn() as f32 * 0.43).round().max(9.0), ink);
         }
     }
 }
