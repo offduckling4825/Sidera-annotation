@@ -28,14 +28,14 @@ mod instance {}
 mod wps { pub fn wps_log(_: &str) {} }
 mod diag_log { pub fn info(_: &str) {} pub fn warn(_: &str) {} }
 
-// Preview examples do not create native settings windows.
+// Supply the logical client size without opening a native window.
 #[cfg(unix)]
 mod settings_window {
-    pub(crate) struct Window;
+    pub(crate) struct Window(pub (i32, i32));
 
     impl Window {
         pub(crate) fn logical_size(&self) -> (i32, i32) {
-            unreachable!("preview examples do not create native settings windows")
+            self.0
         }
     }
 }
@@ -112,6 +112,155 @@ fn scene(fonts: &Fonts, dark: bool) -> Pixmap {
     pm
 }
 
+fn toolbar_slider_previews(out: &Path, fonts: &Fonts) {
+    use settings_panel::window::{Action, Press};
+    let mut app = fresh();
+    let icon = icon(88);
+    app.settings_open = true;
+    app.settings_ui.modern = true;
+    app.settings_ui.tab = settings_state::Tab::Appearance;
+    app.theme.preference = ui_theme::Preference::Light;
+    let size = app.settings_ui.default_size();
+    #[cfg(unix)]
+    { app.settings_ui.window = Some(std::rc::Rc::new(settings_window::Window(size))); }
+    #[cfg(windows)]
+    { app.settings_ui.native_size = Some(size); }
+    let mut frame = Pixmap::new(size.0 as u32, size.1 as u32).unwrap();
+    for (name, id, alpha, scale) in [
+        ("opacity", ui::SliderId::Alpha, 64, 1.0),
+        ("size", ui::SliderId::Scale, 190, 1.3),
+    ] {
+        app.sidebar_alpha = alpha;
+        app.sb_scale = scale;
+        app.align_sidebar();
+        app.settings_ui.fluent.press = None;
+        ui::draw_settings_window(&app, fonts, icon.as_ref(), &mut frame, 1.0);
+        let hit = app.settings_ui.fluent.map.borrow().find(Action::Slide(id)).unwrap();
+        app.settings_ui.fluent.press = Some(Press {
+            hit: Some(hit), origin: (hit.rect.x, hit.rect.y), offset: 0, zone: hit.zone,
+            moved: false, position: 0,
+        });
+        ui::draw_settings_window(&app, fonts, icon.as_ref(), &mut frame, 1.0);
+        let mut desktop = Pixmap::new(app.screen_w as u32, app.screen_h as u32).unwrap();
+        desktop.fill(c(0x354967));
+        for right in [false, true] {
+            let edge = ui::sidebar_preview_strip(&app, right);
+            paste(&mut desktop, &crop(&app, fonts, None, edge), edge.x as f32, 0.0, 1.0);
+        }
+        paste(&mut desktop, &frame, ((app.screen_w-size.0)/2) as f32, ((app.screen_h-size.1)/2) as f32, 1.0);
+        desktop.save_png(out.join(format!("settings-window-drag-{name}.png"))).unwrap();
+    }
+}
+
+fn settings_windows(out: &Path, fonts: &Fonts, gallery: bool) {
+    use settings_state::{Language, Tab};
+    let icon = icon(88);
+    let mut app = fresh();
+    app.settings_open = true;
+    if gallery {
+        for (name, tab) in [("about", Tab::About), ("appearance", Tab::Appearance), ("experiments", Tab::Experimental)] {
+            app.settings_ui.tab = tab;
+            crop(&app, fonts, icon.as_ref(), ui::settings_rect(&app))
+                .save_png(out.join(format!("settings-window-classic-{name}.png"))).unwrap();
+        }
+    }
+    app.settings_ui.modern = true;
+    app.settings_ui.preferences.enabled = true;
+    app.render_backends.set(3);
+    // Match the examples shown in the settings guide without touching
+    // application defaults or loading a teacher's personal configuration.
+    app.toolbar_icons_only = true;
+    app.set_sidebar_startup_position(100);
+    *app.render_info.borrow_mut() = "Vulkan".into();
+    let render = |app: &App, name: &str, scale: f32| {
+        let mut image =
+            Pixmap::new((app.screen_w as f32 * scale) as u32, (app.screen_h as f32 * scale) as u32).unwrap();
+        ui::draw_settings_window(app, fonts, icon.as_ref(), &mut image, scale);
+        if let Some((mut halo, pad)) = ui::ripple::settings_window_halo(app, image.width(), image.height(), scale) {
+            paste(&mut halo, &image, pad as f32, pad as f32, 1.0);
+            image = halo;
+        }
+        image.save_png(out.join(format!("settings-window-{name}.png"))).unwrap();
+    };
+    for language in [Language::Chinese, Language::English] {
+        app.settings_ui.preferences.language = language;
+        app.theme.preference = ui_theme::Preference::Light;
+        app.settings_ui.start_page();
+        (app.screen_w, app.screen_h) = app.settings_ui.default_size();
+        render(&app, language.key(), 2.0);
+        if language == Language::Chinese {
+            app.settings_ui.tab = Tab::Appearance;
+            render(&app, "toolbar", 2.0);
+        }
+        if !gallery {
+            continue;
+        }
+        for (i, tab) in Tab::WINDOW.into_iter().enumerate() {
+            app.settings_ui.tab = tab;
+            render(&app, &format!("{}-{i}", language.key()), 1.0);
+        }
+        app.settings_ui.tab = Tab::Home;
+        app.settings_ui.ripple.start(0);
+        app.settings_ui.ripple.advance(220);
+        render(&app, &format!("{}-ripple", language.key()), 1.0);
+        app.settings_ui.ripple = Default::default();
+        app.theme.preference = ui_theme::Preference::Dark;
+        render(&app, &format!("{}-dark", language.key()), 1.0);
+        app.settings_ui.tab = Tab::Appearance;
+        render(&app, &format!("{}-appearance-dark",language.key()),1.0);
+        app.settings_ui.fluent.searching=true;
+        app.settings_ui.fluent.query=app.settings_ui.tr("工具栏","toolbar").to_string();
+        render(&app, &format!("{}-find",language.key()),1.0);
+        app.settings_ui.fluent.close_popups();
+        app.settings_ui.fluent.menu=Some(settings_panel::window::Choice::Theme);
+        app.settings_ui.fluent.menu_index=2;
+        render(&app, &format!("{}-theme",language.key()),1.0);
+        app.settings_ui.fluent.menu=None;
+        app.settings_ui.picker = Some(settings_state::ColorDraft::new(0x23786B));
+        app.settings_ui.recent = vec![0xB03E57, 0x616CAB, 0x39898E];
+        render(&app, &format!("{}-picker", language.key()), 1.0);
+        app.settings_ui.picker = None;
+        app.settings_ui.inspector=settings_state::Inspector::Diagnostics;
+        app.diag_text=app.settings_ui.tr("显示后端: Wayland\n渲染器: Vulkan\nWPS 模式: 已连接","Display backend: Wayland\nRenderer: Vulkan\nWPS mode: Connected").into();
+        app.show_diag=true;
+        render(&app, &format!("{}-diagnostics",language.key()),1.0);
+        app.show_diag=false;
+        app.settings_ui.dialog = Some(settings_state::Dialog::Developer);
+        render(&app, &format!("{}-pen-dialog", language.key()), 1.0);
+        app.settings_ui.dialog = None;
+        app.process_block_open = true;
+        app.settings_open = false;
+        app.settings_ui.process_view = settings_state::ProcessView::Rules;
+        app.process_rules=vec!["example-app".into(),"/opt/example/bin/player".into()];
+        render(&app, &format!("{}-process", language.key()), 1.0);
+        app.process_block_open = false;
+        app.settings_open = true;
+        (app.screen_w,app.screen_h)=(1280,720);
+        app.settings_ui.fluent.position=Some(75);
+        let desktop=ui::render_region(&app,fonts,None,0,0,1280,720).unwrap();
+        let mut background=Pixmap::new(1280,720).unwrap();
+        background.fill(c(0x354967));
+        background.draw_pixmap(0,0,desktop.as_ref(),&PixmapPaint::default(),Transform::identity(),None);
+        background.save_png(out.join(format!("settings-window-{}-desktop.png",language.key()))).unwrap();
+        app.settings_ui.fluent.position=None;
+        (app.screen_w,app.screen_h)=(618,925);
+        app.settings_ui.tab=Tab::Home;
+        app.settings_ui.fluent.drawer=true;
+        render(&app, &format!("{}-drawer",language.key()),1.0);
+        app.settings_ui.fluent.drawer=false;
+        app.settings_ui.tab=Tab::Appearance;
+        for (w, h) in [(800, 560), (600, 510), (360, 340)] {
+            (app.screen_w, app.screen_h) = (w, h);
+            render(&app, &format!("{}-{w}", language.key()), 1.0);
+        }
+        app.settings_ui.dialog = Some(settings_state::Dialog::Remove);
+        render(&app, &format!("{}-remove", language.key()), 1.0);
+        app.settings_ui.dialog = None;
+        app.settings_ui.tab = Tab::Home;
+        render(&app, &format!("{}-compact-home", language.key()), 1.0);
+    }
+}
+
 fn main() {
     let out = std::env::args().nth(1).expect("usage: cargo run --example render_ui -- OUTPUT_DIRECTORY");
     let out = Path::new(&out);
@@ -120,9 +269,15 @@ fn main() {
     // Match the installed app even on a build host with different system fonts.
     // An explicit preview font still takes precedence over the packaged one.
     let packaged = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/fonts/NotoSansCJKsc-Regular.otf");
-    if let Some(path) = std::env::args_os().nth(2).map(std::path::PathBuf::from)
+    let gallery = std::env::args_os().any(|arg|arg=="--settings-window");
+    if let Some(path) = std::env::args_os().nth(2).filter(|arg|arg!="--settings-window").map(std::path::PathBuf::from)
         .or_else(|| packaged.is_file().then_some(packaged)) {
         fonts.list.insert(0, text::load_face(&path).expect("load preview font"));
+    }
+    settings_windows(out,&fonts,gallery);
+    if gallery {
+        toolbar_slider_previews(out, &fonts);
+        return;
     }
     let icon = icon(44);
     let intro_icon = self::icon(84);
@@ -222,6 +377,48 @@ fn main() {
     crop(&settings, &fonts, icon.as_ref(), ui::settings_rect(&settings))
         .save_png(out.join("developer-confirm.png")).unwrap();
     settings.settings_ui.dialog = None;
+    settings.x11_session = true;
+    settings.settings_ui.tab = settings_state::Tab::Experimental;
+    crop(&settings, &fonts, icon.as_ref(), ui::settings_rect(&settings))
+        .save_png(out.join("experimental-writing.png")).unwrap();
+    // Compare the same rail over the same background at a settled animation frame.
+    let mut sample = fresh();
+    sample.set_scale(2.0);
+    set_presentation(&mut sample, ui::PresentationAction::End);
+    let rail = ui::sidebar_rect(&sample, false);
+    let mut opacity = Pixmap::new(780, 146 + rail.h as u32 * 2).unwrap();
+    opacity.fill(c(0xF1F4F7));
+    let now = std::time::Instant::now();
+    use app::ToolbarFade;
+    let modes = [("正常显示", ToolbarFade::Off), ("定时淡化", ToolbarFade::Timed), ("智能淡化", ToolbarFade::Smart)];
+    for (column, (title, mode)) in modes.into_iter().enumerate() {
+        sample.toolbar_fade = mode;
+        sample.presentation_fade.reset();
+        let slide = (mode == ToolbarFade::Smart).then_some(toolbar::SlideCoverage::Ready(
+            1, 0, [toolbar::Coverage::Covered, toolbar::Coverage::Clear]));
+        if mode != ToolbarFade::Off {
+            sample.presentation_fade.advance(slide, [false; 2], now);
+            sample.presentation_fade.advance(slide, [false; 2], now + std::time::Duration::from_secs(7));
+        }
+        let x = 130.0 + column as f32 * 260.0;
+        label(&mut opacity, &fonts, title, x - 28.0 * 2.0, 62.0, 28.0);
+        let tile = crop(&sample, &fonts, None, rail);
+        paste(&mut opacity, &tile, x - tile.width() as f32 / 2.0, 106.0, 1.0);
+    }
+    opacity.save_png(out.join("presentation-opacity.png")).unwrap();
+    // Check legibility on both slide colours, independently of the UI theme.
+    let mut contrast = Pixmap::new(960, opacity.height()).unwrap();
+    for (i, (dark, white)) in [(false, true), (true, true), (false, false), (true, false)].into_iter().enumerate() {
+        let mut panel = Pixmap::new(240, contrast.height()).unwrap();
+        panel.fill(c(if white { 0xFFFFFF } else { 0x000000 }));
+        sample.theme.preference = if dark { ui_theme::Preference::Dark } else { ui_theme::Preference::Light };
+        fonts.draw(&mut panel, if dark { "深色工具栏" } else { "浅色工具栏" }, 50.0, 62.0,
+            28.0, c(if white { TEXT } else { ui_theme::DARK.text }), Transform::identity());
+        let tile = crop(&sample, &fonts, None, rail);
+        paste(&mut panel, &tile, (240.0 - tile.width() as f32) / 2.0, 106.0, 1.0);
+        paste(&mut contrast, &panel, i as f32 * 240.0, 0.0, 1.0);
+    }
+    contrast.save_png(out.join("presentation-contrast.png")).unwrap();
     settings.settings_ui.tab = settings_state::Tab::Developer;
     crop(&settings, &fonts, icon.as_ref(), ui::settings_rect(&settings))
         .save_png(out.join("developer-options.png")).unwrap();
@@ -504,22 +701,23 @@ fn main() {
     transitions.fill(c(0xE8EDE6));
     label(&mut transitions, &fonts, "放映按钮  /  240 毫秒淡出淡入", 32.0, 52.0, 30.0);
     let actions = [ui::PresentationAction::Escape, ui::PresentationAction::Start, ui::PresentationAction::End];
-    let names = ["Esc", "开始放映", "结束放映"];
+    let names = ["Esc", "播放", "结束"];
     for (column, ms) in [0, 60, 120, 180, 240].into_iter().enumerate() {
         label(&mut transitions, &fonts, &format!("{ms} ms"), 340.0 + column as f32 * 140.0, 98.0, 19.0);
     }
+    let mut show = fresh();
+    show.set_scale(2.0);
+    let button = ui::control_rect(&show, ui::Control::Sidebar(Btn::Exit, false)).unwrap();
     for (row, (from, to)) in [(0, 1), (1, 2), (2, 1), (1, 0), (2, 0), (0, 2)].into_iter().enumerate() {
         let y = 130.0 + row as f32 * 132.0;
         label(&mut transitions, &fonts, &format!("{} → {}", names[from], names[to]), 32.0, y + 43.0, 21.0);
+        set_presentation(&mut show, actions[from]);
+        let start = std::time::Instant::now();
+        show.presentation_action = actions[to];
+        show.presentation_transition.set_action_at(actions[to], start);
         for (column, ms) in [0, 60, 120, 180, 240].into_iter().enumerate() {
-            let mut a = fresh();
-            set_presentation(&mut a, actions[from]);
-            let start = std::time::Instant::now();
-            a.presentation_action = actions[to];
-            a.presentation_transition.set_action_at(actions[to], start);
-            a.presentation_transition.advance_at(start + std::time::Duration::from_millis(ms));
-            let r = ui::sidebar_buttons(&a, false).into_iter().find(|(b, _)| *b == Btn::Exit).unwrap().1;
-            paste(&mut transitions, &crop(&a, &fonts, None, r), 340.0 + column as f32 * 140.0, y, 2.0);
+            show.presentation_transition.advance_at(start + std::time::Duration::from_millis(ms));
+            paste(&mut transitions, &crop(&show, &fonts, None, button), 340.0 + column as f32 * 140.0, y, 1.0);
         }
     }
     transitions.save_png(out.join("classroom-presentation-transition.png")).unwrap();

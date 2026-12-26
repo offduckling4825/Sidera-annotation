@@ -93,7 +93,12 @@ fn draw_ink_swatch(app: &App, ctx: &mut Ctx, cell: R, index: usize) {
 fn draw_pen_width(ctx: &mut Ctx, fonts: &Fonts, cell: R, index: usize, app: &App) {
     let palette = ctx.palette;
     let selected = index == app.cur_pen;
-    let background = if selected { palette.accent_light } else { palette.paper };
+    let mut background = if selected { palette.accent_light } else { palette.paper };
+    let (r, g, b) = crate::app::COLORS[app.cur_color];
+    // Keep white and black samples visible without widening the stroke.
+    if r == g && g == b && theme::contrast(u32::from_be_bytes([0, r, g, b]), background) < 3.0 {
+        background = theme::mix(background, palette.text, 0.24);
+    }
     let face = R { x: cell.x + 2, y: cell.y + 1, w: cell.w - 4, h: cell.h - 2 };
     let rim = if selected { palette.accent } else { palette.control_border() };
     button_surface(app, ctx, Control::Popup(PopupHit::PenSize(index)), face, 7.0, c(background), c(rim));
@@ -102,10 +107,6 @@ fn draw_pen_width(ctx: &mut Ctx, fonts: &Fonts, cell: R, index: usize, app: &App
     let cx = (cell.x + cell.w / 2) as f32;
     let half = ((cell.w - 16).max(0) as f32 / 2.0).min(12.0);
     let (start, end) = ((cx - half, y), (cx + half, y));
-    let (r, g, b) = crate::app::COLORS[app.cur_color];
-    if theme::contrast(u32::from_be_bytes([0, r, g, b]), background) < 3.0 {
-        ctx.stroke_line(start, end, c(palette.muted), width as f32 + 2.0);
-    }
     ctx.stroke_line(start, end, app.pen_color(), width as f32);
     let label = R { y: cell.y + cell.h / 2, h: cell.h / 2 - 3, ..cell };
     ctx.text_center(fonts, label, &format!("{width} px"), 12.0, c(palette.text));

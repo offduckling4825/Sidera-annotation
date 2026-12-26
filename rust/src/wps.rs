@@ -13,6 +13,8 @@ use crate::app::now_ms;
 use crate::bridge_ws;
 use sha1::{Digest, Sha1};
 
+pub(crate) mod slide_layout;
+
 /// Whether a title belongs to a presentation document in an integrated WPS
 /// window (Writer, Spreadsheets and Presentation share one WM_CLASS there).
 pub fn presentation_title(title: &str) -> bool {
@@ -63,6 +65,8 @@ struct SourceState {
     /// Stable document fingerprint reported by the add-in (`doc=`). Unlike the
     /// per-window `deck` epoch, duplicate windows of the same document agree.
     doc: i32,
+    // Optional percent-encoded leaf name. Decode only when taking a screenshot.
+    slide_file: Option<String>,
     seen: i64,
     /// A window that contradicted the active presentation is ignored until it
     /// emits a slide-change event (proof that it is the window being presented).
@@ -104,6 +108,7 @@ pub struct WpsShared {
     primary: String,
     failed_attempts: HashMap<String, u8>,
     sequences: BTreeMap<String, u64>,
+    layout: slide_layout::Tracker,
 }
 
 impl Default for WpsShared {
@@ -133,6 +138,7 @@ impl Default for WpsShared {
             primary: String::new(),
             failed_attempts: HashMap::new(),
             sequences: BTreeMap::new(),
+            layout: Default::default(),
         }
     }
 }
@@ -148,6 +154,7 @@ impl Drop for WpsBridge {
         // 通知服务线程退出并等待其结束，确保 16666 端口被释放，
         // 否则关闭 WPS 调试后再打开会因端口被旧线程占用而无法重新绑定。
         self.shutdown.store(true, Ordering::Relaxed);
+        self.clear_layout();
         if let Some(h) = self.handle.take() {
             let _ = h.join();
         }
@@ -831,6 +838,10 @@ fn handle_line(shared: &Arc<Mutex<WpsShared>>, raw: &str) {
         // Unlike page numbers, zero is meaningful here. Missing or negative
         // click indices mean that this add-in cannot confirm the first step.
         source.click = click;
+        let file = extract_str(line, "file=").filter(|v| pos > 0 && v.len() <= 3072);
+        if source.slide_file.as_deref() != file {
+            source.slide_file = file.map(str::to_owned);
+        }
         if next_deck > 0 { source.deck = next_deck; }
         if doc > 0 { source.doc = doc; }
     }
@@ -927,9 +938,11 @@ fn handle_line(shared: &Arc<Mutex<WpsShared>>, raw: &str) {
             wps_log("放映结束");
         }
         s.real_pos = -1;
+        s.layout.clear();
         s.primary.clear();
         for (key, source) in s.sources.iter_mut() {
             source.pos = -1;
+            source.slide_file = None;
             // After a real end, other windows must not restart the show by
             // repeating a stale SlideShowState; only a new slide event may.
             if key != &sid { source.passive = true; }
@@ -940,6 +953,14 @@ fn handle_line(shared: &Arc<Mutex<WpsShared>>, raw: &str) {
         return;
     }
     if pos < 1 { return; }
+    if name == "SlideShowBegin" || changed_deck {
+        s.layout.clear();
+    } else {
+        // The active source can change while the whiteboard suspends reads.
+        let doc = s.sources[&sid].doc;
+        let deck = s.deck_epoch;
+        s.layout.check_session(&sid, doc, deck);
+    }
     s.negative_since = 0;
     if pos != s.real_pos || changed_deck {
         s.can_start = false;
@@ -1004,12 +1025,22 @@ fn take_command(s: &mut WpsShared, requester: Option<&str>) -> Option<String> {
     s.queue.remove(index).map(|(_, _, cmd)| cmd)
 }
 
+fn next_message(s: &mut WpsShared, sid: Option<&str>) -> Option<String> {
+    take_command(s, sid).or_else(|| s.layout_request(sid, Instant::now()))
+}
+
+fn log_dispatch(cmd: &str) {
+    // Keep the temporary image directory identifier out of diagnostic logs.
+    let name = if cmd.starts_with("LAYOUT ") { "LAYOUT" } else { cmd };
+    wps_log(&format!("加载项取走 {name}"));
+}
+
 fn take_poll_command(shared: &Arc<Mutex<WpsShared>>, sid: Option<&str>) -> Option<String> {
     let mut s = shared.lock().unwrap();
     if !s.connected { wps_log("WPS 加载项已就绪"); }
     s.connected = true;
     s.last_seen = now_ms();
-    take_command(&mut s, sid)
+    next_message(&mut s, sid)
 }
 
 /// Session id carried by `EVENT` / `push` / `poll`. Older add-ins omit it.
@@ -1075,7 +1106,7 @@ fn handle_sse(stream: &mut TcpStream, shared: &Arc<Mutex<WpsShared>>, shutdown: 
             let mut s = shared.lock().unwrap();
             s.connected = true;
             s.last_seen = now_ms();
-            (s.test_mode, take_command(&mut s, sid))
+            (s.test_mode, next_message(&mut s, sid))
         };
         let mut wrote = false;
         if last_mode != Some(mode) {
@@ -1085,7 +1116,7 @@ fn handle_sse(stream: &mut TcpStream, shared: &Arc<Mutex<WpsShared>>, shutdown: 
             wrote = true;
         }
         if let Some(command) = command {
-            wps_log(&format!("加载项取走 {}", command));
+            log_dispatch(&command);
             if sse_send(stream, &format!("data: {command}\n\n")).is_err() { break; }
             wrote = true;
         }
@@ -1169,14 +1200,14 @@ fn handle_ws(stream: &mut TcpStream, shared: &Arc<Mutex<WpsShared>>, shutdown: &
             let mut s = shared.lock().unwrap();
             s.connected = true;
             s.last_seen = now_ms();
-            (s.test_mode, take_command(&mut s, conn_sid.as_deref()))
+            (s.test_mode, next_message(&mut s, conn_sid.as_deref()))
         };
         if last_mode != Some(mode) {
             if bridge_ws::write_text(stream, &format!("MODE {}", if mode { "full" } else { "default" })).is_err() { break; }
             last_mode = Some(mode);
         }
         if let Some(command) = command {
-            wps_log(&format!("加载项取走 {}", command));
+            log_dispatch(&command);
             if bridge_ws::write_text(stream, &command).is_err() { break; }
         }
         if last_state.elapsed() >= Duration::from_secs(5) {
@@ -1240,7 +1271,7 @@ fn handle_conn(stream: &mut TcpStream, shared: &Arc<Mutex<WpsShared>>, shutdown:
     }
 
     if method == "OPTIONS" {
-        if !matches!(path, "/hello" | "/push" | "/poll" | "/config" | "/events" | "/ws") && crate::bridge_http::static_path(path).is_none() {
+        if !matches!(path, "/hello" | "/push" | "/poll" | "/config" | "/events" | "/ws" | "/layout") && crate::bridge_http::static_path(path).is_none() {
             crate::bridge_http::reply(stream, 404, "text/plain", b"Not found"); return;
         }
         reply(stream, b"");
@@ -1285,6 +1316,10 @@ fn handle_conn(stream: &mut TcpStream, shared: &Arc<Mutex<WpsShared>>, shutdown:
             wps_log(&format!("加载项问候: {}", m.unwrap_or_default()));
             reply(stream, b"OK sidera");
         }
+        "/layout" => {
+            let _ = slide_layout::receive(shared, query);
+            reply(stream, b"OK");
+        }
         "/config" => {
             let full = shared.lock().unwrap().test_mode;
             reply(stream, if full { b"mode=full" } else { b"mode=default" });
@@ -1310,7 +1345,7 @@ fn handle_conn(stream: &mut TcpStream, shared: &Arc<Mutex<WpsShared>>, shutdown:
             loop {
                 let cmd = take_poll_command(shared, sid);
                 if cmd.is_some() || !wait || Instant::now() >= deadline {
-                    if let Some(c) = &cmd { wps_log(&format!("加载项取走 {}", c)); }
+                    if let Some(c) = &cmd { log_dispatch(c); }
                     reply(stream, cmd.unwrap_or_default().as_bytes());
                     return;
                 }
@@ -1325,6 +1360,7 @@ impl WpsBridge {
     pub fn start() -> Option<WpsBridge> {
         let listener = TcpListener::bind(("127.0.0.1", 16666)).ok()?;
         let bridge = Self::from_listener(listener);
+        bridge.shared.lock().unwrap().layout.allow_masks = cfg!(target_os = "linux");
         wps_log("WPS 桥已启动，监听 127.0.0.1:16666");
         crate::diag_log::info("WPS 桥已启动，监听 127.0.0.1:16666");
         match addin_dir() {
@@ -1393,6 +1429,18 @@ impl WpsBridge {
 
     pub fn showing(&self) -> bool {
         self.position().is_some()
+    }
+
+    /// Read the name and original slide number from the same active show.
+    /// The show position can differ from the slide number in a custom show.
+    pub(crate) fn screenshot_slide(&self) -> Option<(Option<String>, i32)> {
+        let s = self.shared.lock().unwrap();
+        if !s.connected || now_ms() - s.last_seen > 3000 || s.real_pos <= 0 || s.whiteboard {
+            return None;
+        }
+        let file = s.sources.get(&s.primary).filter(|src| !src.passive && src.pos == s.real_pos)
+            .and_then(|src| src.slide_file.as_deref()).map(percent_decode);
+        Some((file, if s.test_mode { s.page_index } else { -1 }))
     }
 
     /// Read only the presenting window. Animation steps never emit page events.
@@ -1501,6 +1549,7 @@ impl WpsBridge {
         let mut s = self.shared.lock().unwrap();
         if s.whiteboard != on {
             s.whiteboard = on;
+            if on { s.layout.pause(); }
             s.start_pending_until = 0;
             s.queue.clear();
         }
@@ -1534,6 +1583,7 @@ impl WpsBridge {
         let mut s = self.shared.lock().unwrap();
         if s.connected && now_ms() - s.last_seen > 3000 {
             s.connected = false;
+            s.layout.clear();
             s.can_jump = false;
             s.can_start = false;
             s.start_pending_until = 0;
@@ -1557,6 +1607,7 @@ impl WpsBridge {
                 .any(|source| source.pos > 0 && now - source.seen <= 6000);
             if primary_gone && !fresh_positive {
                 s.real_pos = -1;
+                s.layout.clear();
                 s.primary.clear();
                 s.negative_since = 0;
                 s.events.push(WpsEvent::SlideshowEnd);
@@ -1571,6 +1622,30 @@ impl WpsBridge {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn screenshot_name_follows_the_presenting_window_and_original_slide() {
+        let bridge = WpsBridge::from_listener(TcpListener::bind(("127.0.0.1", 0)).unwrap());
+        {
+            let mut s = bridge.shared.lock().unwrap();
+            s.connected = true;
+            s.last_seen = now_ms();
+        }
+        let send = |msg| handle_line(&bridge.shared, msg);
+        send("EVENT SlideShowBegin pos=2 page=12 total=20 file=%E8%AF%BE%20%2B%20A.pptx doc=1 sid=show");
+        send("EVENT SlideShowState pos=3 page=4 total=10 file=inactive.pptx doc=2 sid=other");
+        assert_eq!(bridge.screenshot_slide(), Some((Some("课 + A.pptx".into()), 12)));
+        bridge.set_test_mode(false);
+        send("EVENT SlideShowNextSlide pos=3 file=Lesson.dps doc=1 sid=show");
+        assert_eq!(bridge.screenshot_slide(), Some((Some("Lesson.dps".into()), -1)));
+        send("EVENT SlideShowState pos=3 doc=5 sid=show");
+        assert_eq!(bridge.screenshot_slide(), Some((None, -1)));
+        send("EVENT SlideShowEnd pos=-1 sid=show");
+        assert!(bridge.screenshot_slide().is_none());
+        send("EVENT SlideShowBegin pos=1 file=new.pptx sid=show");
+        bridge.shared.lock().unwrap().last_seen -= 4000;
+        assert!(bridge.screenshot_slide().is_none());
+    }
 
     #[test]
     fn show_start_uses_the_active_windows_step_even_without_page_counters() {
@@ -2015,6 +2090,41 @@ mod tests {
         let state = bridge.shared.lock().unwrap();
         assert!(state.command_failed_until > 0);
         assert!(state.queue.is_empty());
+    }
+
+    #[test]
+    fn optional_layout_round_trip_preserves_poll_sequence_and_navigation() {
+        use slide_layout::LayoutMode::{Active, Paused};
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let bridge = WpsBridge::from_listener(listener);
+        let get = |path: &str| {
+            let reply = request(port, &format!("GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"));
+            assert!(reply.starts_with("HTTP/1.1 200"), "{reply:?}");
+            reply.split_once("\r\n\r\n").unwrap().1.trim().to_owned()
+        };
+        let state = "EVENT%20SlideShowState%20pos=2%20page=4%20total=8%20click=0%20doc=7%20sid=main";
+        let poll = |seq| get(&format!("/poll?wait=1&sid=main&seq={seq}&m={state}"));
+        assert_eq!(get(&format!("/poll?sid=main&seq=1&m={state}")), "");
+        assert_eq!(bridge.take_events().len(), 1);
+        assert!(bridge.slide_layout(Active).unwrap().pending);
+        assert_eq!(poll(2), "LAYOUT 1 2 4 0 7");
+        assert_eq!(get("/layout?sid=main&id=1&data=9600,5400;0,2100,420,2530"), "OK");
+        let layout = bridge.slide_layout(Active).unwrap().layout.unwrap();
+        let left = crate::ui::R { x: 4, y: 307, w: 56, h: 466 };
+        let right = crate::ui::R { x: 1860, ..left };
+        use crate::toolbar::Coverage::{Clear, Covered};
+        assert_eq!(layout.coverage(1920, 1080, [left, right]), [Covered, Clear]);
+        assert_eq!(bridge.position(), Some(2));
+        bridge.set_whiteboard(true);
+        assert!(bridge.slide_layout(Paused).is_none());
+        assert!(bridge.position().is_none());
+        assert_eq!(get(&format!("/poll?sid=main&seq=3&m={state}")), "");
+        bridge.set_whiteboard(false);
+        assert!(Arc::ptr_eq(&layout, &bridge.slide_layout(Active).unwrap().layout.unwrap()));
+        assert!(bridge.take_events().is_empty());
+        assert!(bridge.enqueue("NEXT"));
+        assert_eq!(poll(4), "NEXT");
     }
 
     #[test]

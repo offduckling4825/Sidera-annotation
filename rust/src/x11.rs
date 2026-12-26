@@ -903,17 +903,20 @@ impl X11 {
     }
 
     pub fn is_wps_presentation_foreground(&self) -> bool {
+        self.active_wps_window().is_some()
+    }
+
+    fn active_wps_window(&self) -> Option<Window> {
         let active = xproto::get_property(&self.conn, false, self.root, self.net_active_window,
             AtomEnum::WINDOW, 0, 1).ok().and_then(|cookie| cookie.reply().ok())
             .and_then(|reply| reply.value32()?.next());
         // Old non-EWMH window managers may only expose the X keyboard focus.
         let active = active.or_else(|| xproto::get_input_focus(&self.conn).ok()
             .and_then(|cookie| cookie.reply().ok()).map(|reply| reply.focus));
-        let Some(active) = active.filter(|&window| window > 1) else { return false };
-        let mut window = active;
+        let mut window = active.filter(|&window| window > 1)?;
         for _ in 0..32 {
             if self.is_wps_presentation_window(window) {
-                return true;
+                return Some(window);
             }
             let Some(parent) = xproto::query_tree(&self.conn, window).ok()
                 .and_then(|cookie| cookie.reply().ok()).map(|tree| tree.parent) else { break };
@@ -922,7 +925,7 @@ impl X11 {
             }
             window = parent;
         }
-        false
+        None
     }
 
     fn is_wps_presentation_window(&self, window: Window) -> bool {
@@ -1639,6 +1642,22 @@ impl crate::backend::Backend for X11Plat {
     }
     fn presentation_foreground(&self) -> Option<bool> {
         Some(self.x11.is_wps_presentation_foreground())
+    }
+    fn slide_viewport(&self) -> Option<crate::backend::IRect> {
+        // The X root can span several displays. Use root-relative coordinates
+        // even when the window manager has reparented the WPS client.
+        let window = self.x11.active_wps_window()?;
+        let conn = &self.x11.conn;
+        let geo = xproto::get_geometry(conn, window).ok()?;
+        let origin = xproto::translate_coordinates(conn, window, self.x11.root, 0, 0).ok()?;
+        let geo = geo.reply().ok()?;
+        let origin = origin.reply().ok()?;
+        let scale = self.scale.get().max(0.001);
+        let logical = |v: i32| (f64::from(v) / scale).round() as i32;
+        let (x, y) = (i32::from(origin.dst_x), i32::from(origin.dst_y));
+        Some(crate::backend::IRect::new(logical(x), logical(y),
+            logical(x + i32::from(geo.width)) - logical(x),
+            logical(y + i32::from(geo.height)) - logical(y)))
     }
     fn has_compositor(&self) -> bool {
         self.x11.has_compositor()

@@ -1,6 +1,13 @@
 use super::*;
 
 #[test]
+#[ignore = "requires an isolated Wayland compositor"]
+fn bilingual_settings_use_a_wayland_toplevel() {
+    let (rt,app,_)=crate::navigation_tests::fixture(false);
+    crate::navigation_tests::exercise_native_settings(rt,app,false);
+}
+
+#[test]
 fn alt_f4_accepts_lock_modifiers_but_not_other_shortcuts() {
     for modifiers in [8, 10, 24, 26] { assert!(board_close_key(62, modifiers)); }
     for modifiers in [0, 9, 12, 72, 136] { assert!(!board_close_key(62, modifiers)); }

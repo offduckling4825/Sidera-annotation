@@ -1,6 +1,6 @@
 # GNOME 标准入口启动与界面修正
 
-> **[历史审查](README.md)** · 本文针对当时的 GNOME 50 启动故障。备份目录仅对应测试机。当前部署请先[更新用户扩展并重新登录](../../compat/gnome-extension/README.md#安装与切换)，再按[排查步骤](../../compat/gnome-extension/README.md#故障排查)核对实际加载的版本。
+> **[历史审查](README.md)** · 本文针对当时的 GNOME 50 启动故障。备份目录仅对应测试机。主程序已更新但截图路径仍旧时，请先[核对实际加载的扩展](../../compat/gnome-extension/README.md#故障排查)，再按[当前步骤](../../compat/gnome-extension/README.md#安装与切换)更新并重新登录。
 
 日期：2026-10-24。分支 `custom`。用户报告 `.6` 标准入口无法启动、仅兼容模式能用，并反馈了界面样式问题。当时没有启动 Sidera / WPS、注入输入或运行测试用例。
 

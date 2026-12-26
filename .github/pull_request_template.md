@@ -12,7 +12,9 @@
 
 - [ ] 在 `rust/` 运行 `cargo test --locked`
 - [ ] 文档、路径或截图有改动时，在仓库根目录运行 `python3 tools/check_markdown.py`
+- [ ] 涉及课堂步骤时，核对分角色教室手册的操作、离线 HTML 与打印页
 - [ ] 界面有改动时，在 `rust/` 运行 `cargo run --locked --example render_ui -- /tmp/sidera-preview`，附预览图或核对说明
+- [ ] 涉及新版设置时，另加 `--settings-window`，核对中英文、明暗主题、窗口缩放和弹窗。附图先隐去课件名与用户信息
 - [ ] 涉及构建或发布时，用仓库脚本构建 amd64 和 aarch64，核对版本、架构和依赖
 - [ ] 涉及安装时，记录安装后的版本和验证结果
 

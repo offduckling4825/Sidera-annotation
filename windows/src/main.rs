@@ -115,6 +115,7 @@ fn close_native_settings(rt: &sidera_core::Rt, app: &mut App, ip: &mut Ip) {
         plat.close_settings_window();
     }
     app.settings_ui.native_size = None;
+    app.settings_ui.end_window_session();
     app.settings_ui.native_dirty.set(false);
     app.settings_open = false;
     app.process_block_open = false;
@@ -209,7 +210,7 @@ fn run() -> Result<(), String> {
 
     if std::env::var("SIDERA_SETTINGS_SMOKE").is_ok() {
         let plat = rt.backend.as_any().downcast_ref::<Win32Plat>().unwrap();
-        if let Some((w, h)) = plat.create_settings_window() {
+        if let Some((w, h)) = plat.create_settings_window(app.settings_ui.preferences.enabled) {
             app.settings_ui.native_size = Some((w, h));
         }
         open_settings(&rt, &mut app);
@@ -281,7 +282,7 @@ fn run() -> Result<(), String> {
                     }
                 }
                 WinEvent::Relaunch => {
-                    plat.show();
+                    if !app.modern_settings_open() { plat.show(); }
                     plat.raise_settings_window();
                     sidera_core::notify_relaunch(&rt, &mut app);
                 }
@@ -294,7 +295,7 @@ fn run() -> Result<(), String> {
                             plat.raise_settings_window();
                             open_settings(&rt, &mut app);
                         } else {
-                            let size = plat.create_settings_window();
+                            let size = plat.create_settings_window(app.settings_ui.preferences.enabled);
                             if let Some((w, h)) = size {
                                 app.settings_ui.native_size = Some((w, h));
                             }
@@ -340,7 +341,7 @@ fn run() -> Result<(), String> {
                             app.configure_geometry(w, h, scale);
                             if plat.settings_window_open() {
                                 plat.close_settings_window();
-                                if let Some((w, h)) = plat.create_settings_window() {
+                                if let Some((w, h)) = plat.create_settings_window(app.settings_ui.modern) {
                                     app.settings_ui.native_size = Some((w, h));
                                     app.settings_ui.native_dirty.set(true);
                                 }
@@ -370,6 +371,7 @@ fn run() -> Result<(), String> {
         }
 
         if let Some(plat) = rt.backend.as_any().downcast_ref::<Win32Plat>() {
+            plat.preview_on_desktop(app.settings_ui.preview_on_desktop());
             if let Some(size) = plat.settings_logical_size() {
                 if app.settings_ui.native_size != Some(size) {
                     app.settings_ui.native_size = Some(size);
@@ -378,7 +380,7 @@ fn run() -> Result<(), String> {
             }
         }
         if app.settings_ui.closing_at > 0
-            && sidera_core::app::now_ms() - app.settings_ui.closing_at >= 120
+            && sidera_core::app::now_ms() - app.settings_ui.closing_at >= if app.settings_ui.modern { 167 } else { 120 }
         {
             close_native_settings(&rt, &mut app, &mut ip);
         }
@@ -392,7 +394,7 @@ fn run() -> Result<(), String> {
             win32::dark(),
         );
         rt.end_batch(&app);
-        if app.settings_ui.native_dirty.get() {
+        if app.settings_ui.native_dirty.get() && !app.settings_ui.preview_on_desktop() {
             app.settings_ui.native_dirty.set(false);
             if let Some(plat) = rt.backend.as_any().downcast_ref::<Win32Plat>() {
                 plat.paint_settings(&app, &rt.fonts, rt.icon.as_ref());
@@ -410,7 +412,7 @@ fn run() -> Result<(), String> {
             || app.tool_selector.animating()
             || app.animating()
             || app.settings_ui.animating()
-            || app.settings_ui.native_dirty.get()
+            || (app.settings_ui.native_dirty.get() && !app.settings_ui.preview_on_desktop())
             || app.open_anim != 0
             || app.page_picker.is_some();
         std::thread::sleep(Duration::from_millis(if busy { 4 } else { 12 }));

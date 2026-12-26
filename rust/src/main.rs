@@ -238,6 +238,23 @@ pub fn run() -> std::process::ExitCode {
     }
 }
 
+fn x11_frame_wait(app: &App, ip: &Ip, elapsed: Duration) -> Duration {
+    // Touch strokes use the gesture engine, not the pointer's is_drawing flag.
+    // Budget the loop as a whole, including any wait for the GPU to present.
+    if app.x11_writing.reduce_wait && app.x11_stroke_active() {
+        return Duration::from_millis(4).saturating_sub(elapsed);
+    }
+
+    // Keep the original delays outside a stroke and when the experiment is off.
+    let busy = app.is_drawing || ip.dragging || ip.slider.is_some()
+        || ip.pending_ui.is_some() || app.press.is_some()
+        || app.launch.active() || ui::sidebar_animating(app) || app.tool_selector.animating()
+        || app.settings_ui.animating()
+        || app.animating()
+        || app.open_anim != 0 || app.page_picker.is_some();
+    Duration::from_millis(if busy { 4 } else { 12 })
+}
+
 fn run_application() -> Result<(), Box<dyn std::error::Error>> {
     let backend = startup::detect_backend()?;
     diag_log::info(&format!("Sidera {} 启动，后端：{:?}", app::VERSION, backend));
@@ -368,6 +385,7 @@ fn run_application() -> Result<(), Box<dyn std::error::Error>> {
     let mut canvas = Pixmap::new(x11.width as u32, x11.height as u32).unwrap();
     canvas.fill(tiny_skia::Color::TRANSPARENT);
     let mut app = App::new(canvas, logical_w, logical_h);
+    app.x11_session = true;
     sidera_core::diag_log::info(&format!(
         "显示：{}×{} 逻辑 @ 缩放 {:.2}，画布 {}×{}", logical_w, logical_h, app.scale,
         app.canvas_w(), app.canvas_h()));
@@ -634,6 +652,7 @@ fn run_application() -> Result<(), Box<dyn std::error::Error>> {
 
         // 2. 单实例唤醒
         if let Some(wake) = single.as_ref().and_then(UnixListener::poll_wake) {
+            let settings_only = wake == instance::Wake::Show && app.modern_settings_open();
             match wake {
                 instance::Wake::Toggle => {
                     if app.mode == 0 { switch_to_draw(&rt, &mut app, 1); }
@@ -642,10 +661,12 @@ fn run_application() -> Result<(), Box<dyn std::error::Error>> {
                 instance::Wake::Show => notify_relaunch(&rt, &mut app),
                 instance::Wake::Refresh => (),
             }
-            let _ = x11.conn.map_window(win);
-            let _ = xp.raise_overlays();
-            let _ = x11.conn.flush();
-            rt.redraw_full(&app);
+            if !settings_only {
+                let _ = x11.conn.map_window(win);
+                let _ = xp.raise_overlays();
+                let _ = x11.conn.flush();
+                rt.redraw_full(&app);
+            }
         }
 
         while let Some(action) = tray::poll() {
@@ -668,6 +689,7 @@ fn run_application() -> Result<(), Box<dyn std::error::Error>> {
                     rt.redraw_full(&app);
                 }
                 tray::TrayAction::Quit => {
+                    if let Some(bridge) = &wps_bridge { bridge.clear_layout(); }
                     process_block::stop_daemon();
                     std::process::exit(0);
                 }
@@ -690,22 +712,54 @@ fn run_application() -> Result<(), Box<dyn std::error::Error>> {
         let dirty = rt.dirty_len();
         rt.end_batch(&app);
         rt.backend.flush();
-        let frame_ms = frame_started.elapsed().as_millis();
+        let elapsed = frame_started.elapsed();
+        let frame_ms = elapsed.as_millis();
         if frame_ms >= 40 && slow_frame_log.elapsed() >= Duration::from_secs(2) {
             slow_frame_log = std::time::Instant::now();
             sidera_core::diag_log::warn(&format!("慢帧 {frame_ms} ms（脏区 {dirty}）"));
         }
 
-        // Keep the low-latency frame rate while drawing or animating, but let
-        // low-end classroom CPUs idle between frames. This also reduces X11
-        // traffic while WPS is presenting and Sidera has no input.
-        let busy = app.is_drawing || ip.dragging || ip.slider.is_some()
-            || ip.pending_ui.is_some() || app.press.is_some()
-            || app.launch.active() || ui::sidebar_animating(&app) || app.tool_selector.animating()
-            || app.settings_ui.animating()
-            || app.animating()
-            || app.open_anim != 0 || app.page_picker.is_some();
-        std::thread::sleep(Duration::from_millis(if busy { 4 } else { 12 }));
+        let wait = x11_frame_wait(&app, &ip, elapsed);
+        if !wait.is_zero() { std::thread::sleep(wait); }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn x11_fast_wait_only_budgets_active_canvas_strokes() {
+        let mut app = App::new(Pixmap::new(320, 240).unwrap(), 320, 240);
+        app.x11_session = true;
+        app.mode = 1;
+        let mut ip = Ip::default();
+        let ms = Duration::from_millis;
+        let wait = |a: &App, ip: &Ip| x11_frame_wait(a, ip, ms(3));
+        assert_eq!(wait(&app, &ip), ms(12));
+
+        gesture::touch_event(&mut app, 1, 140, 100, TouchKind::Begin, 8.0);
+        assert_eq!(wait(&app, &ip), ms(12));
+        app.x11_writing.skip_toolbar_redraw = true;
+        assert_eq!(wait(&app, &ip), ms(12));
+        app.x11_writing.reduce_wait = true;
+        assert_eq!(wait(&app, &ip), ms(1));
+        assert_eq!(x11_frame_wait(&app, &ip, ms(6)), Duration::ZERO);
+        gesture::touch_event(&mut app, 2, 180, 140, TouchKind::Begin, 8.0);
+        gesture::touch_event(&mut app, 1, 140, 100, TouchKind::End, 0.0);
+        assert_eq!(wait(&app, &ip), ms(1));
+        gesture::touch_event(&mut app, 2, 180, 140, TouchKind::End, 0.0);
+        assert_eq!(wait(&app, &ip), ms(12));
+
+        ip.touch_ids.insert(3);
+        ip.ui_touch = Some(3);
+        assert_eq!(wait(&app, &ip), ms(12));
+        ip.dragging = true;
+        assert_eq!(wait(&app, &ip), ms(4));
+        app.is_drawing = true;
+        assert_eq!(wait(&app, &Ip::default()), ms(1));
+        app.x11_writing.reduce_wait = false;
+        assert_eq!(wait(&app, &Ip::default()), ms(4));
     }
 }
 }

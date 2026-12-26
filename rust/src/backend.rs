@@ -51,7 +51,7 @@ pub trait Backend: 'static {
     /// 全屏截图，返回 RGBA
     fn screenshot(&self) -> Option<(Vec<u8>, u32, u32)>;
     /// 后端自己处理异步截图；true 表示请求已受理。
-    fn request_screenshot(&self) -> bool { false }
+    fn request_screenshot(&self, _folder: &str, _stem: &str) -> bool { false }
     fn description(&self) -> &'static str { "X11" }
     /// 是否处于办公软件全屏放映
     fn is_presentation_fullscreen(&self) -> bool;
@@ -60,6 +60,12 @@ pub trait Backend: 'static {
     /// WPS 演讲窗口是否在前台。None 表示后端无法可靠判断。
     /// 覆盖层自身获得焦点时返回 false，避免把后台放映误判为可操作。
     fn presentation_foreground(&self) -> Option<bool> { None }
+    /// Visible slide area in this overlay's logical coordinates. None when
+    /// another output owns the show. Never used to route navigation or ink.
+    fn slide_viewport(&self) -> Option<IRect> {
+        let (w, h) = self.screen_size();
+        Some(IRect::new(0, 0, w, h))
+    }
     /// 是否有合成器（透明是否可用）
     fn has_compositor(&self) -> bool;
     /// XShape/输入法扩展是否可用（诊断用）

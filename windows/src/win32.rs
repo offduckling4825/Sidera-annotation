@@ -60,7 +60,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowW, GWLP_USERDATA, GWL_EXSTYLE,
     GetClientRect, GetClassNameW,
     GetForegroundWindow, GetCursorPos, GetSystemMetrics, GetWindowRect,
-    GetWindowTextW, GetWindowThreadProcessId,
+    GetWindowTextW, GetWindowThreadProcessId, SetWindowTextW,
     GetWindowLongPtrW, HTCLIENT, HTTRANSPARENT, HWND_TOPMOST, IDC_ARROW, IDI_APPLICATION,
     LoadCursorW, LoadIconW, LoadImageW, MF_STRING, MSG, PM_REMOVE, PeekMessageW,
     PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow, PT_PEN,
@@ -167,6 +167,8 @@ pub struct Win32Plat {
 
 struct SettingsWindow {
     hwnd: HWND,
+    preview: bool,
+    title: &'static str,
     hdc_mem: HDC,
     dib: HBITMAP,
     old_bitmap: HGDIOBJ,
@@ -697,7 +699,7 @@ impl Win32Plat {
     }
 
     /// Create the native settings window (single-monitor layout).
-    pub fn create_settings_window(&self) -> Option<(i32, i32)> {
+    pub fn create_settings_window(&self, modern: bool) -> Option<(i32, i32)> {
         if self.settings.borrow().is_some() {
             return self.settings_logical_size();
         }
@@ -720,8 +722,9 @@ impl Win32Plat {
             let scale = self.scale.get();
             let screen_w = GetSystemMetrics(SM_CXSCREEN);
             let screen_h = GetSystemMetrics(SM_CYSCREEN);
-            let client_w = ((860.0 * scale).round() as i32).min((screen_w - 40).max(320));
-            let client_h = ((620.0 * scale).round() as i32).min((screen_h - 72).max(240));
+            let (w, h) = if modern { (1024.0, 764.0) } else { (860.0, 620.0) };
+            let client_w = ((w * scale).round() as i32).min((screen_w - 40).max(320));
+            let client_h = ((h * scale).round() as i32).min((screen_h - 72).max(240));
             let mut frame = RECT { left: 0, top: 0, right: client_w, bottom: client_h };
             AdjustWindowRect(&mut frame, WS_OVERLAPPEDWINDOW, 0);
             let win_w = frame.right - frame.left;
@@ -735,7 +738,7 @@ impl Win32Plat {
             if hwnd.is_null() { return None; }
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, &*self as *const Win32Plat as isize);
             let mut surface = SettingsWindow {
-                hwnd, hdc_mem: null_mut(), dib: null_mut(), old_bitmap: null_mut(),
+                hwnd, preview: false, title: "Sidera · 偏好设置", hdc_mem: null_mut(), dib: null_mut(), old_bitmap: null_mut(),
                 bits: null_mut(), width: 0, height: 0,
             };
             if self.ensure_settings_surface(&mut surface).is_none() {
@@ -805,6 +808,10 @@ impl Win32Plat {
     pub fn paint_settings(&self, app: &App, fonts: &Fonts, icon: Option<&Pixmap>) {
         let mut guard = self.settings.borrow_mut();
         let Some(settings) = guard.as_mut() else { return };
+        if settings.title != app.settings_ui.title() {
+            settings.title = app.settings_ui.title();
+            unsafe { SetWindowTextW(settings.hwnd, wide(settings.title).as_ptr()); }
+        }
         if self.ensure_settings_surface(settings).is_none() { return; }
         let Some(mut pm) = Pixmap::new(settings.width as u32, settings.height as u32) else { return };
         sidera_core::ui::draw_settings_window(app, fonts, icon, &mut pm, self.scale.get() as f32);
@@ -821,6 +828,21 @@ impl Win32Plat {
                 BitBlt(dc, 0, 0, settings.width, settings.height, settings.hdc_mem, 0, 0, SRCCOPY);
                 ReleaseDC(settings.hwnd, dc);
             }
+        }
+    }
+
+    pub fn preview_on_desktop(&self, active: bool) {
+        let hwnd = {
+            let mut window = self.settings.borrow_mut();
+            let Some(settings) = window.as_mut() else { return };
+            if settings.preview == active { return; }
+            settings.preview = active;
+            settings.hwnd
+        };
+        if active {
+            unsafe { ShowWindow(hwnd, SW_HIDE); }
+        } else {
+            self.raise_settings_window();
         }
     }
 
@@ -930,7 +952,15 @@ impl Win32Plat {
                 Some(0)
             }
             WM_KEYDOWN => {
-                if let Some(key) = key_from_vk(wparam) {
+                use sidera_core::value_input::Key;
+                let nav = match wparam as u32 {
+                    9 => Some(Key::Tab(GetKeyState(16) < 0)),
+                    38 => Some(Key::Up), 40 => Some(Key::Down),
+                    33 => Some(Key::PageUp), 34 => Some(Key::PageDown),
+                    70 if GetKeyState(VK_CONTROL as i32) < 0 => Some(Key::Find),
+                    _ => None,
+                };
+                if let Some(key) = nav.or_else(|| key_from_vk(wparam)) {
                     self.enqueue(WinEvent::ValueKey(key));
                     Some(0)
                 } else { None }

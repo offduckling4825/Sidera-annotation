@@ -2,11 +2,11 @@
 
 [`sidera-artwork.png`](sidera-artwork.png) 是从原 SVG 中保留的 512 × 512 位图。导出时沿原边框生成透明圆角和抗锯齿边缘，保持各平台的图案与留白一致。
 
-[启动画面](../../rust/src/splash_paint.rs)用应用标志和字标居中排版，背景图案取自[工具栏图标](../../rust/src/ui_icons.rs)。核对新版布局可直接生成[明暗两套预览](../../docs/assets/preview/README.md#生成当前代码的预览)。
+[启动画面](../../rust/src/splash_paint.rs)和[新版设置主页](../../rust/src/settings_panel/window/home.rs)共用[水墨插画](startup-ink.png)。这张横图独立于应用图标。替换插画后，请同时核对启动画面和主页小图的裁切，见[明暗两套预览](../../docs/assets/preview/README.md#生成当前代码的预览)。
 
 ## 重新导出
 
-需要 Python 3 和 Pillow。在仓库根目录运行以下命令会覆盖表中的四个文件。只更新界面预览时，无需运行图标脚本。
+需要 Python 3 和 Pillow。在仓库根目录运行以下命令会覆盖表中的四个文件。更新启动插画或界面预览时，无需运行图标脚本。
 
 ```sh
 python3 tools/refresh_icon.py

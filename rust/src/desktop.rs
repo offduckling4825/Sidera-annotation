@@ -60,6 +60,18 @@ mod tests {
     }
 
     #[test]
+    fn relaunch_only_marks_the_modern_settings_window_across_outputs() {
+        let mut desktop = fixture();
+        let owner = &mut desktop.outputs.get_mut("projector").unwrap().app;
+        owner.settings_ui.modern = true;
+        owner.settings_open = true;
+        desktop.notify_relaunch();
+        assert!(desktop.outputs["projector"].app.settings_ui.ripple.active());
+        assert!(!desktop.outputs["laptop"].app.settings_ui.ripple.active());
+        assert!(desktop.outputs.values().all(|o| !o.app.toolbar_ripple.active()));
+    }
+
+    #[test]
     fn tray_settings_reuses_the_panel_on_the_projector() {
         let mut desktop = fixture();
         desktop.outputs.get_mut("projector").unwrap().app.settings_open = true;
@@ -133,6 +145,29 @@ mod tests {
             desktop.synchronize("laptop");
             assert!(desktop.outputs.values().all(|o| o.app.collapsed && !o.app.drawing_tools.expanded()));
             assert!(desktop.controls.collapsed_since.is_some() && !desktop.controls.drawing_tools);
+        }
+    }
+
+    #[test]
+    fn synchronized_page_turn_repaints_only_the_output_with_ink() {
+        let mut desktop = fixture();
+        for output in desktop.outputs.values_mut() {
+            output.app.configure_geometry(1280, 900, 1.0);
+        }
+        for ink in [false, true] {
+            if ink {
+                let projector = desktop.outputs.get_mut("projector").unwrap();
+                crate::paint::stroke_tapered(&mut projector.app, (610, 450), (670, 450), 6, 6);
+            }
+            for output in desktop.outputs.values() { output.rt.begin_batch(); }
+            let laptop = desktop.outputs.get_mut("laptop").unwrap();
+            crate::go_next(&laptop.rt, &mut laptop.app, None);
+            desktop.synchronize("laptop");
+            for (id, output) in &desktop.outputs {
+                assert_eq!(output.app.current_slide, if ink { 3 } else { 2 });
+                assert_eq!(output.rt.dirty.borrow().iter().any(|r| r.contains(640, 450)),
+                    ink && id == "projector", "{id}");
+            }
         }
     }
 
@@ -217,6 +252,41 @@ mod tests {
     }
 
     #[test]
+    fn detaching_the_settings_display_preserves_preferences_but_drops_the_view() {
+        let mut desktop = fixture();
+        let local = &mut desktop.outputs.get_mut("projector").unwrap().app;
+        local.settings_ui.preferences.enabled = true;
+        local.settings_ui.modern = true;
+        local.settings_ui.fluent.position = Some(50);
+        local.process_block_open = true;
+        local.process_input_active = true;
+        local.show_diag = true;
+        local.confirm_quit = true;
+        desktop.remove("projector");
+        let saved = &desktop.detached.back().unwrap().1;
+        assert!(saved.settings_ui.preferences.enabled);
+        assert!(!saved.settings_ui.modern && saved.settings_ui.fluent.position.is_none());
+        assert!(!saved.preferences_visible() && !saved.process_input_active);
+        assert!(!saved.show_diag && !saved.confirm_quit);
+    }
+
+    #[test]
+    fn settings_preferences_sync_but_open_windows_keep_their_navigation() {
+        use crate::settings_state::{Language, Tab, WindowPreferences};
+        let mut desktop = fixture();
+        let prefs = WindowPreferences { enabled: true, language: Language::English };
+        let state = &mut desktop.outputs.get_mut("laptop").unwrap().app.settings_ui;
+        state.preferences = prefs;
+        state.modern = true;
+        state.start_page();
+        desktop.synchronize("laptop");
+        let target = &desktop.outputs["projector"].app.settings_ui;
+        assert_eq!(target.preferences, prefs);
+        assert!(!target.modern && !target.english());
+        assert_eq!(target.tab, Tab::Appearance);
+    }
+
+    #[test]
     fn developer_options_sync_across_outputs_without_unlocking_other_windows() {
         let mut desktop = fixture();
         let source = &mut desktop.outputs.get_mut("laptop").unwrap().app;
@@ -251,10 +321,35 @@ mod tests {
                 desktop.press("laptop", x, y, 1);
                 desktop.release("laptop", x, y, 1);
                 assert!(desktop.outputs.values().all(|o| {
-                    let actual = if hit == ToolbarIconsOnly { o.app.toolbar_icons_only } else { o.app.fade_toolbar_during_show };
+                    let actual = if hit == ToolbarIconsOnly { o.app.toolbar_icons_only } else { o.app.toolbar_fade == app::ToolbarFade::Timed };
                     actual == enabled
                 }));
             }
+        }
+    }
+
+    #[test]
+    fn classic_toolbar_fade_switches_replace_each_other_on_every_output() {
+        use crate::{app::ToolbarFade::{Off, Smart, Timed}, settings_state::Tab, ui::SetHit};
+        let mut desktop = fixture();
+        let app = &mut desktop.outputs.get_mut("laptop").unwrap().app;
+        app.configure_geometry(1280, 900, 1.0);
+        app.settings_open = true;
+        for (tab, hit, mode) in [
+            (Tab::Appearance, SetHit::FadeToolbarDuringShow, Timed),
+            (Tab::Experimental, SetHit::SmartToolbarFade, Smart),
+            (Tab::Appearance, SetHit::FadeToolbarDuringShow, Timed),
+            (Tab::Appearance, SetHit::FadeToolbarDuringShow, Off),
+            (Tab::Experimental, SetHit::SmartToolbarFade, Smart),
+            (Tab::Experimental, SetHit::SmartToolbarFade, Off),
+        ] {
+            let app = &mut desktop.outputs.get_mut("laptop").unwrap().app;
+            app.settings_ui.select(tab);
+            let r = crate::ui::control_rect(app, crate::ui::Control::Setting(hit)).unwrap();
+            let (x, y) = (r.x + r.w - 32, r.y + r.h / 2);
+            desktop.press("laptop", x, y, 1);
+            desktop.release("laptop", x, y, 1);
+            assert!(desktop.outputs.values().all(|o| o.app.toolbar_fade == mode), "{hit:?} -> {mode:?}");
         }
     }
 
@@ -285,13 +380,15 @@ struct Controls {
     mode: i32, saved_mode: i32, collapsed_since: Option<Instant>, whiteboard: bool, whiteboard_bg: i32,
     drawing_tools: bool, saved_drawing_tools: bool,
     page: i32, color: usize, pen: usize, eraser: usize, wps: bool, wps_test: bool, linked_show: bool,
-    alpha: u8, scale: f64, fade_toolbar_during_show: bool, toolbar_icons_only: bool,
+    alpha: u8, scale: f64, toolbar_fade: app::ToolbarFade, toolbar_icons_only: bool,
+    settings_preferences: crate::settings_state::WindowPreferences,
     sidebar_expand_minutes: u32,
     sidebar_startup_position: u8,
     classroom_timer_enabled: bool,
     recent_colors: Vec<u32>,
     threshold: f64, erase_scale: i32,
     pen_tap: app::PenTapSettings,
+    x11_writing: app::X11Writing,
     theme: crate::ui_theme::Theme,
 }
 impl Controls {
@@ -304,8 +401,10 @@ impl Controls {
             whiteboard_bg: app.whiteboard_bg_index, page: app.current_slide,
             color: app.cur_color, pen: app.cur_pen, eraser: app.cur_eraser,
             wps: app.wps_debug, wps_test: app.wps_test_mode, alpha: app.sidebar_alpha, scale: app.sb_scale,
-            fade_toolbar_during_show: app.fade_toolbar_during_show,
+            toolbar_fade: app.toolbar_fade,
+            settings_preferences: app.settings_ui.preferences,
             toolbar_icons_only: app.toolbar_icons_only,
+            x11_writing: app.x11_writing,
             linked_show: app.wps_debug && app.wps_connected && app.wps_real_pos > 0,
             sidebar_expand_minutes: app.sidebar_expand_minutes,
             sidebar_startup_position: app.sidebar_startup_position,
@@ -360,11 +459,13 @@ impl Controls {
             a.align_sidebar();
         }
         a.toolbar_icons_only = self.toolbar_icons_only;
-        if a.fade_toolbar_during_show != self.fade_toolbar_during_show {
-            a.fade_toolbar_during_show = self.fade_toolbar_during_show;
+        a.x11_writing = self.x11_writing;
+        if a.toolbar_fade != self.toolbar_fade {
+            a.toolbar_fade = self.toolbar_fade;
             a.presentation_fade.reset();
         }
         a.settings_ui.recent.clone_from(&self.recent_colors);
+        a.settings_ui.preferences = self.settings_preferences;
         a.large_touch_threshold = self.threshold; a.large_erase_scale10 = self.erase_scale;
         a.pen_tap = self.pen_tap;
         crate::apply_input_shape(&output.rt, a);
@@ -420,10 +521,19 @@ impl Desktop {
 
     pub fn remove(&mut self, id: &str) {
         if let Some(mut output) = self.outputs.remove(id) {
+            // Detached outputs keep their ink, never a live toplevel or a
+            // half-finished interaction that could block input on reconnect.
+            crate::settings_window::close(&output.rt,&mut output.app,&mut output.ip);
             crate::cancel_input(&output.rt, &mut output.app, &mut output.ip);
             output.app.launch.finish();
             output.app.presentation_fade.reset();
             output.app.settings_open = false;
+            output.app.settings_ui.modern = false;
+            *output.app.settings_ui.fluent = Default::default();
+            output.app.process_block_open = false;
+            output.app.process_input_active = false;
+            output.app.confirm_quit = false;
+            output.app.show_diag = false;
             output.app.settings_ui.dialog = None;
             output.app.settings_ui.picker = None;
             output.app.settings_ui.editor = None;
@@ -466,7 +576,20 @@ impl Desktop {
         if controls != self.controls {
             self.controls = controls;
             for (key, output) in self.outputs.iter_mut() {
-                if key != id { self.controls.apply(output); }
+                if key == id { continue; }
+                // When only the page changed, each display can decide from
+                // its own ink whether it needs a full repaint.
+                if output.app.current_slide != self.controls.page
+                    && (self.controls.whiteboard || !self.controls.linked_show) {
+                    let mut local = Controls::read(&output.app);
+                    local.page = self.controls.page;
+                    if local == self.controls {
+                        crate::turn_page(&output.rt, &mut output.app, self.controls.page);
+                        crate::apply_input_shape(&output.rt, &output.app);
+                        continue;
+                    }
+                }
+                self.controls.apply(output);
             }
         }
         self.resolve_drawing_tools_auto_update();
@@ -628,6 +751,7 @@ impl Desktop {
                 }
                 crate::tray::TrayAction::Show => (),
                 crate::tray::TrayAction::Quit => {
+                    if let Some(bridge) = &self.wps { bridge.clear_layout(); }
                     crate::process_block::stop_daemon();
                     std::process::exit(0);
                 }
@@ -652,6 +776,12 @@ impl Desktop {
     fn notify_relaunch(&mut self) {
         if self.starting { return; }
         let now = app::now_ms();
+        // The settings toplevel belongs to one output. A second launch should
+        // not flash the rails on the projector when it is on the laptop.
+        if let Some(owner) = self.outputs.values_mut().find(|o| o.app.modern_settings_open()) {
+            if !owner.launch_pending { crate::notify_relaunch_at(&owner.rt, &mut owner.app, now); }
+            return;
+        }
         for output in self.outputs.values_mut() {
             if output.launch_pending { continue; }
             crate::notify_relaunch_at(&output.rt, &mut output.app, now);

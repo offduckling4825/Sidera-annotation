@@ -6,5 +6,5 @@
   "session-modes": ["user", "unlock-dialog"],
   "settings-schema": "org.gnome.shell.extensions.sidera-native",
   "version": 10,
-  "url": "https://github.com/offduckling4825/Sidera--screen-annotate-for-linux"
+  "url": "https://github.com/offduckling4825/Sidera-annotation"
 }

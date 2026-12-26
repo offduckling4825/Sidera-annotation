@@ -73,6 +73,19 @@ test('repeated onLoad registers each event and starts polling only once', () => 
   assertStartedOnce(f);
 });
 
+test('onLoad starts the bridge even when WPS rejects ribbonUI access', () => {
+  for (const descriptor of [
+    { get() { throw new Error('ribbon is not ready'); } },
+    { set() { throw new Error('ribbon is read-only'); } },
+  ]) {
+    const f = fixture();
+    Object.defineProperty(f.app, 'ribbonUI', descriptor);
+    assert.equal(f.context.OnAddinLoad({}), true);
+    assert.equal(f.context.OnAddinLoad({}), true);
+    assertStartedOnce(f);
+  }
+});
+
 test('evaluating the script again in the same page does not duplicate listeners', () => {
   const f = fixture();
   f.context.startBridge();
@@ -370,6 +383,36 @@ test('document identity and jump epoch are deterministic across duplicate window
     assert.notEqual(first.doc, other.doc);
     assert.notEqual(first.deck, other.deck);
     assert.match(first.message, new RegExp(` doc=${first.doc} `));
+});
+
+test('screenshot metadata sends just the presenting file in both modes', () => {
+  const f = fixture();
+  const deck = f.app.ActivePresentation;
+  const message = () => f.context.bridgeStateMessage('SlideShowState', f.context.bridgeState());
+  for (const full of [true, false]) {
+    f.context.BRIDGE_FULL = full;
+    for (const [path, expected] of [
+      ['/home/private/一次函数 + 复习.pptx', '一次函数 + 复习.pptx'],
+      ['C:\\private\\第 2 节 & sid=other.dps', '第 2 节 & sid=other.dps'],
+      ['https://private.example/课件/Unit%201.ppt?token=secret#slide', 'Unit 1.ppt'],
+    ]) {
+      deck.FullName = path;
+      const line = message();
+      assert.equal(decodeURIComponent(line.match(/ file=(\S+)/)[1]), expected);
+      assert.doesNotMatch(line, /private|secret| sid=other/);
+      assert.equal((line.match(/ sid=/g) || []).length, 1);
+    }
+  }
+  delete deck.FullName;
+  deck.Name = '未命名.pptx';
+  assert.match(message(), new RegExp(' file=' + encodeURIComponent(deck.Name) + ' '));
+  deck.Name = '\ud800';
+  assert.match(message(), /^EVENT SlideShowState pos=3 .* sid=/);
+  deck.Name = '课'.repeat(1000);
+  assert.doesNotMatch(message(), / file=/);
+  deck.Name = 'private.ppt';
+  deck.SlideShowWindow = null;
+  assert.doesNotMatch(message(), / file=|private/);
 });
 
 test('CURSOR restores the recorded presentation pointer baseline', () => {

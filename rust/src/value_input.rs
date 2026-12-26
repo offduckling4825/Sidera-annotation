@@ -4,13 +4,13 @@ use crate::{app::App, text::Fonts, ui::{self, Ctx, R, SliderId}, ui_theme::c};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target { Setting(SliderId), Guide(crate::conic::Parameter), Page, Hue, Saturation, Brightness, Hex }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Key { Character(char), Backspace, Delete, Left, Right, Home, End, SelectAll, Paste, Enter, Escape }
+pub enum Key { Character(char), Backspace, Delete, Left, Right, Home, End, SelectAll, Paste, Enter, Escape, Tab(bool), Up, Down, PageUp, PageDown, Find, Back }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Hit { Field }
 
 pub struct Spec { pub title: &'static str, pub min: f32, pub max: f32, pub digits: usize, pub unit: &'static str, pub value: f32 }
 pub fn spec(app: &App, target: Target) -> Spec {
-    use crate::app::PenTapSettings;
+    use crate::app::{PenTapSettings, MIN_PREVIEW_CACHE_PAGES, MAX_PREVIEW_CACHE_PAGES};
     use Target::*;
     let (title,min,max,digits,unit,value)=match target {
         Guide(field) => {
@@ -29,13 +29,22 @@ pub fn spec(app: &App, target: Target) -> Spec {
         Setting(SliderId::PenTapTime)=>("轻点时长上限",PenTapSettings::MIN_MS as f32,PenTapSettings::MAX_MS as f32,0,"ms",app.pen_tap.max_ms as f32),
         Setting(SliderId::PenTapFinger)=>("手指移动容差",0.0,PenTapSettings::MAX_PX as f32,0,"px",app.pen_tap.finger_px as f32),
         Setting(SliderId::PenTapPointer)=>("鼠标与笔移动容差",0.0,PenTapSettings::MAX_PX as f32,0,"px",app.pen_tap.pointer_px as f32),
-        Setting(SliderId::PreviewPages)=>("前后页数",1.0,5.0,0,"页",app.preview_cache_pages as f32),
+        Setting(SliderId::PreviewPages)=>("前后页数",MIN_PREVIEW_CACHE_PAGES as f32,
+            MAX_PREVIEW_CACHE_PAGES as f32,0,"页",app.preview_cache_pages as f32),
         Page=>("跳转页码",1.0,app.page_picker.as_ref().map_or(1,|p|p.total) as f32,0,"页",app.page_picker.as_ref().map_or(1,|p|p.selected()) as f32),
         Hue=>("色相 H",0.0,360.0,1,"°",app.settings_ui.picker.as_ref().map_or(0.0,|p|p.hue*360.0)),
         Saturation=>("饱和度 S",0.0,100.0,1,"%",app.settings_ui.picker.as_ref().map_or(0.0,|p|p.saturation*100.0)),
         Brightness=>("明度 V",0.0,100.0,1,"%",app.settings_ui.picker.as_ref().map_or(0.0,|p|p.value*100.0)),
         Hex=>("主题色 HEX",0.0,0.0,0,"",0.0),
     };
+    let unit = if app.settings_ui.english() && matches!(target, Target::Setting(_)) {
+        match target {
+            Setting(SliderId::StartupDelay) => "s",
+            Setting(SliderId::AutoExpand) => "min",
+            Setting(SliderId::PreviewPages) => if value==1.0 {"slide"} else {"slides"},
+            _ => unit,
+        }
+    } else {unit};
     Spec {title,min,max,digits,unit,value}
 }
 pub fn value_text(app: &App, target: Target) -> String {
@@ -46,16 +55,24 @@ pub fn value_text(app: &App, target: Target) -> String {
 pub struct Editor {
     pub target: Target, pub text: String, pub initial: String, pub cursor: usize, pub selected: bool,
     pub error: String, pub opened_at: i64,
+    invalid_input: &'static str,
 }
 impl Editor {
     pub fn new(app: &App,target: Target)->Self {
         let text=value_text(app,target); let cursor=text.len();
-        Self {target,initial:text.clone(),text,cursor,selected:true,error:String::new(),opened_at:crate::app::now_ms()}
+        let invalid_input = if matches!(target, Target::Page|Target::Guide(_)) {
+            "请输入数字或有效颜色代码"
+        } else if target == Target::Hex {
+            app.settings_ui.tr("颜色代码只能包含 0–9 和 A–F", "Use only 0–9 and A–F.")
+        } else {
+            app.settings_ui.tr("请输入有效数字", "Enter a number.")
+        };
+        Self {target,initial:text.clone(),text,cursor,selected:true,error:String::new(),opened_at:crate::app::now_ms(),invalid_input}
     }
     fn clear_selection(&mut self) {if self.selected {self.text.clear();self.cursor=0;self.selected=false;}}
     pub fn insert(&mut self,text:&str) {
         if !text.chars().all(|ch| if self.target==Target::Hex {ch.is_ascii_hexdigit() || ch=='#'} else {ch.is_ascii_digit() || matches!(ch,'.'|'-'|'+')}) {
-            self.error="请输入数字或有效颜色代码".into();return;
+            self.error=self.invalid_input.into();return;
         }
         let accepted:String=text.chars().take(16).collect();
         if accepted.is_empty() {return;}
@@ -82,13 +99,13 @@ pub fn parse(app:&App)->Result<f32,String> {
     let editor=app.settings_ui.editor.as_ref().ok_or("没有正在编辑的数值")?;
     if editor.target==Target::Hex {
         let text=editor.text.trim(); let hex=text.strip_prefix('#').unwrap_or(text);
-        if hex.len()!=6 {return Err("请输入 6 位颜色代码，例如 #287A70".into());}
-        return u32::from_str_radix(hex,16).map(|v|v as f32).map_err(|_|"颜色代码只能包含 0–9 和 A–F".into());
+        if hex.len()!=6 {return Err(app.settings_ui.tr("请输入 6 位颜色代码，例如 #287A70","Enter six hex digits, e.g. #287A70.").into());}
+        return u32::from_str_radix(hex,16).map(|v|v as f32).map_err(|_|app.settings_ui.tr("颜色代码只能包含 0–9 和 A–F","Use only 0–9 and A–F.").into());
     }
     let s=spec(app,editor.target);
     let value=editor.text.trim().parse::<f32>().ok().filter(|v|v.is_finite())
-        .ok_or_else(||"请输入有效数字".to_string())?;
-    if value<s.min || value>s.max {return Err(format!("请输入 {}–{} {}",s.min,s.max,s.unit));}
+        .ok_or_else(||app.settings_ui.tr("请输入有效数字","Enter a number.").to_string())?;
+    if value<s.min || value>s.max {return Err(format!("{} {}–{} {}",app.settings_ui.tr("请输入","Enter"),s.min,s.max,s.unit));}
     let scale=10.0f32.powi(s.digits as i32);Ok((value*scale).round()/scale)
 }
 pub fn target_rect(app:&App,target:Target)->Option<R> {
@@ -108,6 +125,10 @@ pub fn message(app:&App,target:Target)->Option<String> {
     let editor=app.settings_ui.editor.as_ref().filter(|e|e.target==target)?;
     if !editor.error.is_empty(){return Some(editor.error.clone());}
     let s=spec(app,target);
+    if app.settings_ui.english() {
+        let hint = if target==Target::Hex {"6 hex digits".into()}else{format!("{}–{} {}",s.min,s.max,s.unit)};
+        return Some(format!("{hint}  ·  Enter to save, Esc to cancel"));
+    }
     Some(if target==Target::Hex {"6 位 HEX · Enter 确认，Esc 取消".into()}
         else {format!("{}–{} {} · Enter 确认，Esc 取消",s.min,s.max,s.unit)})
 }

@@ -11,6 +11,10 @@ const INSET: i32 = 30;
 const TRACK: R = R { x: INSET, y: 246, w: CARD_WIDTH - 2 * INSET, h: 4 };
 const STATUS: R = R { x: INSET - 1, y: 256, w: TRACK.w + 2, h: 31 };
 
+pub(crate) fn artwork() -> Pixmap {
+    Pixmap::decode_png(ART).expect("bundled startup illustration")
+}
+
 // Keep one physical-resolution surface per display. Only the track and changed
 // status text get repainted; fading reuses the fully composited pixels.
 pub(crate) struct Card {
@@ -31,7 +35,7 @@ impl Card {
         // would leave a pale fringe on a dark desktop in the light theme.
         ctx.fill_round(R { x: 0, y: ART_HEIGHT - 12, w: CARD_WIDTH, h: CARD_HEIGHT - ART_HEIGHT + 12 }, 12.0, c(palette.paper));
 
-        let art = Pixmap::decode_png(ART).expect("bundled startup illustration");
+        let art = artwork();
         let image_paint = PixmapPaint { quality: FilterQuality::Bilinear, ..Default::default() };
         ctx.pm.draw_pixmap(0, 0, art.as_ref(), &image_paint, transform.pre_scale(
             CARD_WIDTH as f32 / art.width() as f32, ART_HEIGHT as f32 / art.height() as f32), None);

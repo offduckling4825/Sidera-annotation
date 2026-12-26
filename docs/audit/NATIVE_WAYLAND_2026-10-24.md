@@ -1,6 +1,6 @@
 # 原生 Wayland 基础适配与可切换测试环境
 
-> **[历史审查](README.md)** · 本文记录早期 Sway 的 layer-shell 验证。stable.1 及其修订版曾默认由 CPU 上屏，3.3 stable.2 起恢复 GPU 默认。复测请看[Wayland 与 XWayland 对照](../../compat/wayland-lab/README.md#对照两种显示路径)，GNOME 另见[原生扩展](../../compat/gnome-extension/README.md)。
+> **[历史审查](README.md)** · 本文记录早期 Sway 的 layer-shell 验证。3.3 stable.2 已恢复默认 GPU 上屏。请记录[实际渲染后端](../SETTINGS_DESIGN.md#页面预览缓存与渲染)，再对照[原生 Wayland 和 XWayland](../../compat/wayland-lab/README.md#对照两种显示路径)。GNOME 使用[独立扩展](../../compat/gnome-extension/README.md)。
 
 本文件记录 `.3` 的历史验证。后续 `.5` 增加 GNOME 原生扩展、多屏、触摸取消、笔迹保留和截图/剪贴板，见 [该阶段的实施与安装记录](GNOME_NATIVE_2026-10-24.md)；新增路径当时尚待实机验收。
 

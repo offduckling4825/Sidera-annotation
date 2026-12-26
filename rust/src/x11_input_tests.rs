@@ -33,6 +33,15 @@ fn platform(refresh: bool) -> X11Plat {
     plat
 }
 
+#[test]
+#[ignore = "requires an isolated Xvfb server"]
+fn bilingual_settings_use_a_managed_x11_window() {
+    let _guard=SERVER.lock().unwrap();
+    let (mut rt,app,_)=crate::navigation_tests::fixture(false);
+    rt.backend=Box::new(platform(false));
+    crate::navigation_tests::exercise_native_settings(rt,app,true);
+}
+
 fn input_rects(plat: &X11Plat) -> Vec<(i16, i16, u16, u16)> {
     shape::get_rectangles(&plat.x11.conn, plat.win, SK::INPUT)
         .unwrap()
@@ -274,6 +283,26 @@ fn wps_focus_distinguishes_documents_in_the_same_suite_window() {
         assert_eq!(x11.is_wps_presentation_foreground(), expected, "{title}");
     }
     xproto::delete_property(&x11.conn, x11.root, x11.net_active_window).unwrap().check().unwrap();
+}
+
+#[test]
+#[ignore = "requires an isolated Xvfb server; changes the root EWMH properties"]
+fn slideshow_overlay_uses_the_presenting_windows_logical_bounds() {
+    let _server = SERVER.lock().unwrap();
+    let plat = platform(false);
+    let x = &plat.x11;
+    let (show, _) = x.create_window(500, 50, 500, 375).unwrap();
+    x.conn.change_property32(xproto::PropMode::REPLACE, x.root, x.net_active_window,
+        AtomEnum::WINDOW, &[show]).unwrap().check().unwrap();
+    x.conn.change_property8(xproto::PropMode::REPLACE, show, AtomEnum::WM_CLASS,
+        AtomEnum::STRING, b"wpp\0wps-office-wpp\0").unwrap().check().unwrap();
+    for (scale, expected) in [(1.0, (500, 50, 500, 375)), (1.25, (400, 40, 400, 300))] {
+        plat.set_scale(scale);
+        let area = plat.slide_viewport().unwrap();
+        assert_eq!((area.x, area.y, area.w, area.h), expected);
+        assert_eq!(plat.presentation_foreground(), Some(true));
+    }
+    xproto::delete_property(&x.conn, x.root, x.net_active_window).unwrap().check().unwrap();
 }
 
 #[test]

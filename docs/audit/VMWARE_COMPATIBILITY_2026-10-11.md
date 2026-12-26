@@ -1,6 +1,6 @@
 # VMware 启动兼容性记录
 
-> **[历史审查](README.md)** · 本文为 2026-10-11 初查，后续定位见[兼容修复记录](COMPATIBILITY_2026-10-24.md)。复测时请记录虚拟机中的[桌面会话与实际后端](../../README.classroom.md#桌面配置)，GNOME 原生与 XWayland 分开记录。
+> **[历史审查](README.md)** · 本文为 2026-10-11 初查，后续定位见[兼容修复](COMPATIBILITY_2026-10-24.md)。复测请记录虚拟机内的[会话、缩放和实际后端](../../README.classroom.md#桌面配置)。虚拟机鼠标结果不能代表[教室触屏的连写表现](../SETTINGS_DESIGN.md#兼容模式书写)。
 
 日期：2026-10-11；分支：`custom`；修改前基线：`96c0262`。本次使用真实 VMware 来宾系统，不把 WSLg 的结果等同于 VMware、Ubuntu 24.04 或麒麟验收。
 

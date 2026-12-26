@@ -5,6 +5,8 @@
 
 该套件面向银河麒麟 V10 SP1、飞腾 D2000、ARM64、UKUI X11、glibc 2.31 的历史部署环境。安装器在用户目录并存安装，不通过 DEB 覆盖系统原包。启动课堂版需要本机 X11 会话与有效的 `DISPLAY`，不支持从 Wayland 会话直接启动课堂版。
 
+这套工具保留原版和恢复入口。验收时按下文的启动命令分别核对两个版本，不能套用[当前 Linux 安装包的桌面快捷方式规则](../../README.classroom.md#桌面配置)。要给教室分发[离线手册](../../docs/classroom/README.md#发到教室)，请单独复制，先核对所用版本有哪些按钮。
+
 ## 使用
 
 准备好已生成的完整 U 盘目录，确认有 `Sidera_Installer/catalog.json`、`packages/` 和 `kit-id.txt`。仓库里的脚本目录本身不包含安装包。目标机需要 Python 3.8 或更高版本、Bash、dpkg 和 SHA-256 校验工具。

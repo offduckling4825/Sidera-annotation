@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>星罗教室手册 · Sidera 3.3</title>
+<link rel="stylesheet" href="guide.css">
+</head>
+<body>
+<a class="skip screen" href="#reading">跳到正文</a>
+<header class="mast screen">
+  <div class="mast-inner">
+    <a href="#index" class="brand"><img src="../../sidera.png" width="42" height="42" alt="">星罗<span>教室手册</span></a>
+    <div id="search">
+      <label><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+      <input id="query" type="search" autocomplete="off" placeholder="搜操作或问题，例如「只有 Esc」" aria-label="在三本手册中搜索" aria-controls="results"></label>
+      <div id="results" hidden></div>
+    </div>
+    <button id="print" class="flat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8V3h12v5M6 17H3V8h18v9h-3M6 14h12v7H6zm10-3h2"/></svg>打印</button>
+  </div>
+</header>
+<div class="shell">
+  <aside class="screen">
+    <nav id="nav" aria-label="分册目录"></nav>
+    <div class="edition">Sidera 3.3　/　Linux<br>教室用本</div>
+  </aside>
+  <main id="reading" tabindex="-1">
+    <div class="compact screen"><label>目录<select id="jump" aria-label="选择分册与章节"></select></label></div>
+    <article id="index" data-short="使用索引" data-keys="目录 快速查阅 入门" class="front">
+      <div class="fronthead"><img src="../../sidera.png" alt="" width="60" height="60"><b>Sidera</b><span>3.3　/　Linux</span></div>
+      <div class="opening">
+        <div><h1>星罗教室手册</h1>
+          <p class="intro">第一次用，先<a href="#write">在题上画个圈</a>。<br>课件在放，侧栏却没页码？<br><a href="#help">查一下怎么处理</a>。</p>
+        </div>
+        <figure><img src="../assets/readme/3.3-main/green-board.png" alt="星罗绿板，3、4、5 直角三角形的勾股定理验算"></figure>
+      </div>
+      <div class="directory" id="directory"></div>
+      <h2>下课前，先存好要留的板书</h2>
+      <p>课件批注不会写回原文件。白板要逐页截图，再退出。放映页要在结束放映前截图。打开一张刚存的 PNG，确认题目和解法都在。</p>
+      <p class="fine">本册按星罗 3.3 的 Linux 版当前源码编写。安装示例采用 3.3 Electro stable.2。部分发行包的按钮名称、截图目录和实验性设置可能有差别，以教室里的版本为准。配图取自项目的课件示例和界面渲染。</p>
+    </article>
+    <section data-role="teacher" data-name="老师" data-desc="批注、放映、白板和板书留存">
+      <article id="write" data-short="写字、擦除与恢复" data-keys="无法点击 光标 笔迹 误删 画笔 橡皮 彻底清除 清空 恢复 点不了 写错">
+        <h1>先写一笔，再点回课件</h1>
+        <p class="lead">星罗能直接在屏幕上写字。从应用菜单打开 Sidera，屏幕两边各有一排按钮。站在哪边，就用哪边。打开一页课件，试着圈出题里的两个数。</p>
+        <div class="pair">
+          <figure><img src="figures/classroom-selection.png" alt="光标、画笔和橡皮选中时，底色分别落在对应按钮上"><figcaption>看有底色的那一格，就知道选中了哪件工具。</figcaption></figure>
+          <ol class="steps">
+            <li><b>点画笔，圈出条件。</b>再点一次画笔，选颜色和粗细。选好就能写，轻点空白处可收起面板。</li>
+            <li><b>改一个字。</b>点橡皮擦掉写错的地方。再点橡皮可调大小。只错了最后一笔，点「撤销」更快。</li>
+            <li><b>要点课件里的链接，先选光标。</b>画好的圈还在，手指能点到下面的课件了。</li>
+          </ol>
+        </div>
+        <div class="pad" id="pad">
+          <div class="pad-head"><b>随手练</b><span>圈出梯长和梯脚到墙的距离</span></div>
+          <div class="paper">
+            <div>一架长 5 米的梯子斜靠在墙上，<br>梯脚离墙 3 米。梯顶离地多高？</div>
+            <svg viewBox="0 0 166 127" aria-hidden="true"><path d="M20 6v105h132M20 98h13v13" fill="none" stroke="#536962" stroke-width="2"/><path d="m20 11 75 100" stroke="#197061" stroke-width="4"/><g font-size="14" fill="#233d39"><text x="62" y="51">5 m</text><text x="44" y="126">3 m</text><text x="2" y="66">?</text></g></svg>
+            <canvas id="ink" aria-label="手写练习区，支持鼠标、笔和触摸。可用下方示范按钮代画。"></canvas>
+          </div>
+          <div class="pad-tools screen" role="group" aria-label="练习工具">
+            <button data-tool="pen" aria-pressed="true">画笔</button><button data-tool="erase" aria-pressed="false">橡皮</button>
+            <button id="undo">撤销</button><button id="clear">清空</button><button id="recover" hidden>恢复</button><button id="demo">看示范</button>
+          </div>
+          <div class="pad-note screen" id="pad-note" role="status">直接在题上画圈，再试一次「清空」和「恢复」。练习只留在本页。</div>
+        </div>
+        <h2>整页误清了，先别写</h2>
+        <p>留在刚才的模式和页码，趁页面还是空的，点「恢复」。只能找回最近一次清空的非空笔迹。重新落笔后，恢复按钮就会消失。</p>
+        <div class="clear-tip note caution">
+          <figure><img src="figures/eraser-discard.png" alt="清空当前页后，橡皮面板的按钮变为红色的彻底清除"></figure>
+          <div><p><b>留意橡皮面板的红字。</b>点过「清空当前页」后，同一位置变成「彻底清除」。再点就删掉恢复记录，不会再问一次。</p><p>平时改错用「撤销」。当前页最多退 12 步，换页后重新计数。</p></div>
+        </div>
+        <p class="fine">讲网页或 PDF 时，先截图、清空，再点光标滚动。普通屏幕批注会停在原位置，滚动后，刚画的圈会套在别的字上。</p>
+      </article>
+      <article id="slides" data-short="WPS 放映与跳页" data-keys="播放 结束 上一页 灰色 上一步 翻页 动画 缩略图 页码 拨轮 PPT">
+        <h1>讲到第 3 页，回看第 2 页</h1>
+        <p class="lead">有学生问“刚才的 4 米怎么算出来的？”先别结束放映。点两枚翻页箭头中间的页码，就能回看刚才的推导。</p>
+        <figure class="lesson"><img src="../assets/readme/3.3-stable/ladder.png" alt="第 2 页上用蓝笔列出勾股定理，红笔在答案 4 米下画了横线"><figcaption>例题第 2 页。红线、三角形和算式是上课时写的，课件原文没有改动。</figcaption></figure>
+        <ol class="steps">
+          <li><b>从当前页开始。</b>把 WPS 演示切到前台，选中第 2 页。星罗侧栏能看到对应页码时，点绿色「播放」。圈出 5 米和 3 米，写下解法。</li>
+          <li><b>往下讲。</b>点下箭头。页内动画会先播，原来的字还在。等页码真的变成 3，再写下一题。</li>
+          <li><b>带着板书跳回去。</b>点「3 / 3」，拨到第 2 页或输入 2。点缩略图确认，按住后移到图外松手可取消。没出缩略图时点「跳转」。回到第 2 页，看刚才写的 4 米。</li>
+        </ol>
+        <div class="pair small">
+          <figure><img src="../assets/preview/classroom-previous-step.png" alt="同为第 1 页，放映起点上箭头为灰色，播过动画后可用"></figure>
+          <div><h2>第一页也能往回点吗？</h2><p>上箭头退的是一步。WPS 确认已到起点时它会变灰。第一页播过一段动画，也可以退回这一步。</p><p>只看到 Esc 时，先用 WPS 自己翻页。换页前保存并清空批注，别依赖星罗自动分页。</p></div>
+        </div>
+        <p class="note caution"><b>先截图，再点红色「结束」。</b>开始或结束联动放映都会清空课件批注。只显示图标时，三角形是播放，方形是结束。</p>
+      </article>
+      <article id="board" data-short="白板推导与画图" data-keys="绿板 底色 背景色 退出 Alt F4 椭圆 坐标系 框选 光标不见">
+        <h1>课件写不下，换白板接着算</h1>
+        <p class="lead">点侧栏「白板」。课件和上面的批注暂时收起来，退出白板就能回到刚才的题目。白板有 10 页，可以把题解和学生的另一种解法分开写。</p>
+        <figure class="lesson"><img src="../assets/readme/3.3-main/green-board.png" alt="绿板上用白笔画三角形，黄笔标出三条边和验算结果"><figcaption>点「背景色」选绿板。先用白笔推导，最后换黄笔标出结论。</figcaption></figure>
+        <h2>给下一行算式腾个位置</h2>
+        <p>点底部「框选」，围住要移动的几行字，拖到上方后点「完成」。位置没放好就点「取消」。要另起一页，用侧栏上下箭头，或点页码选页。</p>
+        <div class="pair">
+          <figure><img src="../assets/readme/3.3-main/ellipse.png" alt="椭圆图形中有中心点和旋转柄，参数在白板下方调节"><figcaption>一个白板页可以放一个坐标系或一条曲线。</figcaption></figure>
+          <div><h2>画一个椭圆</h2><p>在底部选椭圆，点参数值输入半轴长度。拖中心点移动，拖旁边的圆柄旋转。「归位」会转正并居中，保留大小。</p><p>点「完成」继续写。想改图，再点光标。空白页没有图形时，侧栏只显示画笔和橡皮。</p></div>
+        </div>
+        <p>「清空」擦掉笔迹，图形还在。反过来，只想拿掉图形，选中它再点「移除」，旁边写的算式就能留下。</p>
+        <p class="note caution"><b>退出会清掉整块白板。</b>把要留的几页逐一截图，再点「退出」或按 Alt+F4。重新打开时从空白第 1 页开始。</p>
+      </article>
+      <article id="keep" data-short="课堂计时与截图" data-keys="保存 图片 找不到截图 剪贴板 粘贴 板书 导出 文件夹 PNG 课堂计时器 练习">
+        <h1>留三分钟练习，再把板书带走</h1>
+        <p class="lead">题目留在屏幕上就能开始计时。学生做完后，把讲评写在题目旁边，连题带解存成一张图。</p>
+        <h2>给学生三分钟</h2>
+        <ol class="steps">
+          <li>点系统托盘里的星罗图标，在「设置 → 常规」打开「课堂计时器」。原版常规页看不全时，用底部箭头翻到后面的选项。</li>
+          <li>点任意一侧工具栏底部的计时按钮，选 3 分钟，点「开始」。也可以用 1、5 分钟预设，或在 1–60 分钟内调整。</li>
+          <li>看右上角的倒计时。讲到一半要补充条件，再点计时按钮就能暂停、继续或重置。最后 5 秒和结束时有提示音，使用前留意教室音量。</li>
+        </ol>
+        <h2>什么时候按「截图」</h2>
+        <div class="timeline">
+          <div><strong>课件</strong><span>在放映中回到要留的那一页</span><b>截图</b><span>结束放映</span></div>
+          <div><strong>白板</strong><span>用页码选中要留的板书</span><b>逐页截图</b><span>退出白板</span></div>
+        </div>
+        <p>看到保存提示后，可以切到文档按 <kbd>Ctrl</kbd> + <kbd>V</kbd> 粘贴。要粘好几张，每截一张就粘贴一次。粘贴失败时，先找保存的 PNG。</p>
+        <h2>在文件管理器里打开「图片 → Sidera截图」</h2>
+        <table class="files">
+          <thead><tr><th>子文件夹</th><th>文件名示例</th></tr></thead>
+          <tbody>
+            <tr><td>白板下截图</td><td>2026-12-26_10-18-05_白板第3页.png</td></tr>
+            <tr><td>PPT放映时截图</td><td>2026-12-26_10-20-12_一次函数_第12页.png</td></tr>
+            <tr><td>其他截图</td><td>2026-12-26_10-21-40_屏幕截图.png</td></tr>
+          </tbody>
+        </table>
+        <p>从放映切进白板后截的图，也在「白板下截图」。课件还在编辑时，去「其他截图」找。读不到课件名或页码时，按文件开头的时间找更快。</p>
+        <p class="note"><b>带走前打开看一眼。</b>确认图里有笔迹，页数齐全，没带上学生名单或弹窗。旧版截图还在原处，找不到上述目录时，按时间在「图片」里找 PNG。</p>
+      </article>
+    </section>
+    <section data-role="monitor" data-name="电教委员" data-desc="课前试机、课堂应急和报修交接">
+      <article id="ready" data-short="上课前试机" data-keys="检查表 准备 课前 触控 启动 没连上 连接状态 试机">
+        <h1>上课前，拿两页课件试一下</h1>
+        <p class="lead">准备一份没有学生信息的练习课件，至少两页。用老师上课的账号试。别拿老师正在讲的那一页练习清空或结束放映。</p>
+        <div class="pair start">
+          <figure><img src="figures/classroom-startup.png" alt="星罗提示工具栏已就绪，等待 WPS 演示"><figcaption>看到「等待 WPS 演示」，已经可以用画笔。</figcaption></figure>
+          <div><h2>启动顺序</h2><p>先在桌面或应用菜单打开 <b>Sidera</b>。看到两侧工具栏后，再打开 WPS 演示和练习课件。</p><p>如果老师已经打开文档，先问是否保存好了。不要为了试联动直接关掉 WPS。</p></div>
+        </div>
+        <div class="checkhead"><h2>站在讲台前，逐项试</h2><span class="screen"></span></div>
+        <div class="checks" id="preflight">
+          <label><input type="checkbox"><span><b>看投影。</b>讲台屏和学生看到的画面都能看清题目。点左右两侧的画笔，在屏幕四角各画一个短勾，检查位置有没有偏。</span></label>
+          <label><input type="checkbox"><span><b>试光标。</b>清掉测试笔迹，切回光标，点 WPS 左边的第 2 页，确认能选中。再选回第 1 页。</span></label>
+          <label><input type="checkbox"><span><b>对页码。</b>打开 WPS「批注联动 → 连接状态」。把课件放到最前面，核对星罗侧栏的当前页和总页数。</span></label>
+          <label><input type="checkbox"><span><b>翻过去，再翻回来。</b>点「播放」，在第 1 页画圈。翻到第 2 页应看不到圈，回到第 1 页圈还在。确认后结束练习放映。</span></label>
+          <label><input type="checkbox"><span><b>试一次保存。</b>打开白板写个“试”字，点「截图」。到「图片 → Sidera截图 → 白板下截图」打开刚存的图，确认字也在，再退出白板。</span></label>
+          <label><input type="checkbox"><span><b>交给老师。</b>关闭练习文件，切回光标，确认本节课的课件在前台。哪一项没有通过，直接告诉老师先用什么办法上课。</span></label>
+        </div>
+        <p><b>按钮太高够不着时，</b>按住侧栏上端或下端的短横条往下拖。松手就能用，不影响下次启动。点最上面的箭头可以收起工具栏，点屏幕边缘的小箭头再展开。</p>
+        <p class="note"><b>只用白板或网页的课，</b>不用等 WPS 连接。把光标、书写、擦除和截图试好即可。没试的项目留空。</p>
+      </article>
+      <article id="help" data-short="上课时出问题" data-keys="报障 故障 点不动 笔迹消失 没有工具栏 偏移 只有 Esc 无页码 没连上 没有缩略图 黑屏">
+        <h1>铃响了，先让老师继续讲</h1>
+        <p class="lead">先问一句“屏幕上的字要留吗？”只要还看得见，先帮老师保存。上课时不要重装软件、改驱动或强行关机。</p>
+        <div class="pair small">
+          <figure><img src="figures/classroom-pages.png" alt="联动课件有页码，未联动时可能只有两个箭头，白板有自己的页码"></figure>
+          <p><b>能翻页也要看页码。</b>有些教室断开联动后，箭头仍能模拟按键。白板的 3 / 10 是白板自己的页码，退出白板后再核对课件。</p>
+        </div>
+        <div class="checkhead"><h2>按屏幕上看到的情况查</h2><button class="screen textbtn" id="expand">全部展开</button></div>
+        <div class="faults" id="faults">
+          <div><h3>写得出字，课件点不动</h3><p>点侧栏的箭头形光标，再点课件。若看到白板上的「退出」，先逐页保存白板，征得老师同意后退出。空白板上没有光标是正常的。</p></div>
+          <div><h3>只有 Esc，看不到页码</h3><p>先把要讲的 WPS 演示切到前台，再看「批注联动 → 连接状态」。仍没有页码，就让老师用 WPS 放映和翻页。翻页前先截图、清空。课后再查加载项。</p></div>
+          <div><h3>上箭头灰了，或点了没换页</h3><p>先看是不是已经回到放映起点。页码没动时也可能在播动画。选页框里没缩略图，可以输入页码点「跳转」。打不开选页框就用 WPS 自己选页。</p></div>
+          <div><h3>一侧工具栏不见了</h3><p>先抬笔。笔划经过工具栏时那一侧会暂时隐藏。屏幕边缘有小箭头就点开。若正在用其他白板软件，先切回课件，星罗可能正在避让。</p></div>
+          <div><h3>整页字刚刚被清掉了</h3><p>请老师先停笔，回到刚才的模式和页码，页面仍空时点「恢复」。别再点橡皮面板里的「彻底清除」。已退出白板的内容只能找之前的截图。</p></div>
+          <div><h3>笔尖和字对不上，或只有投影黑屏</h3><p>先用鼠标试同一位置，再看讲台屏和投影哪一块异常。能用鼠标就先用鼠标。投影不刷新时请老师切回能正常显示的课件，记下现象报修。</p></div>
+          <div><h3>截图粘贴不出来</h3><p>先到「图片 → Sidera截图」按时间找 PNG。文件能打开，就用文档里的插入图片功能。文件也没有时，保留原画面，记下保存提示，请主任协助。</p></div>
+        </div>
+      </article>
+      <article id="handoff" data-short="下课交接与报修单" data-keys="报修 故障 反馈 日志 记录 交班 下课 隐私">
+        <h1>下课前，交代清楚哪一步出了问题</h1>
+        <p class="lead">先让老师收好要带走的图。若这节课出了问题，把出问题的那一步记下来，下一位老师就知道该用侧栏还是先用 WPS。</p>
+        <h2>离开讲台前</h2>
+        <ol class="steps">
+          <li>请老师确认需要保存的页已经截好，打开文件看得到笔迹。放映中开白板截的图在「白板下截图」，课件放映页在「PPT放映时截图」。</li>
+          <li>经老师确认后，先退白板，再结束放映。让老师自己保存文档、取走文件。不要把上一节的名单、成绩或聊天窗口留在投影上。</li>
+          <li>切回光标。下节课也要用这台电脑时，告诉接班同学哪一项没通过、临时用了什么办法，避免老师上课时再试一遍。</li>
+        </ol>
+        <h2>报修时，写明哪一步和预期不一样</h2>
+        <blockquote>三楼东侧教室，第二节。WPS 演示第 2 页放映中，侧栏只有 Esc。用键盘能翻页，原来的圈也跟到了下一页。已切回 WPS 授课，课后请查联动。</blockquote>
+        <form id="ticket" autocomplete="off">
+          <label>教室、节次或时间<input name="where" placeholder="例如　三楼东侧教室，第二节" maxlength="60"></label>
+          <label>当时的画面<input name="scene" placeholder="课件放映、白板或桌面，是否接了投影" maxlength="100"></label>
+          <label>做了哪一步<input name="action" placeholder="点了哪个按钮？当时是第几页？" maxlength="120"></label>
+          <label>实际看到什么<input name="seen" placeholder="哪块屏不正常？鼠标和触摸一样吗？" maxlength="160"></label>
+          <label>临时办法和结果<input name="tried" placeholder="试过什么？现在还能正常上课吗？" maxlength="160"></label>
+          <div class="screen actions"><button type="submit" class="primary">整理报修单</button><button type="reset" class="flat">清空填写内容</button></div>
+          <div id="ticketout" class="screen" hidden><textarea aria-label="可复制的报修单" rows="7" readonly></textarea><button type="button" id="copy-ticket">复制文字</button><span role="status"></span></div>
+        </form>
+        <p class="note"><b>只记设备和现象。</b>报修单里别写密码、姓名和成绩。需要配图时，用空白测试课件复现，避免发出老师的原课件或整个桌面。</p>
+        <p class="screen fine">填写内容只在本页整理，不会自动发送或保存。关闭前请复制给负责老师。</p>
+      </article>
+    </section>
+    <section data-role="admin" data-name="电教主任" data-desc="装机、WPS 联动、验收和回退">
+      <article id="install" data-short="选包与安装" data-keys="部署 下载 升级 发行版 Debian Ubuntu Fedora Arch Linux amd64 arm64 DEB RPM 安装包">
+        <h1>先在一间教室试装</h1>
+        <p class="lead">同一批机器，先挑一台接着实际触屏和投影的做样机。不同架构、桌面或显卡各试一台。记下原来的启动入口，备份授课账号的配置，留好旧安装包。</p>
+        <h2>在授课账号下看清机器环境</h2>
+        <pre><code>cat /etc/os-release
+uname -m
+getconf GNU_LIBC_VERSION
+printf '%s / %s\n' "$XDG_CURRENT_DESKTOP" "$XDG_SESSION_TYPE"</code></pre>
+        <p>从<a href="https://github.com/offduckling4825/Sidera-annotation/releases" target="_blank" rel="noopener">项目发布页</a>选学校已核准的版本。x86_64 对应 DEB 的 amd64，aarch64 对应 arm64。RPM 和 Arch 包用 x86_64 或 aarch64 标记。</p>
+        <p class="printed linkline">github.com/offduckling4825/Sidera-annotation/releases</p>
+        <div class="screen chooser">
+          <label>发行版<select id="os"><option>Debian / Ubuntu</option><option>Fedora</option><option>Arch Linux</option></select></label>
+          <label>uname -m<select id="arch"><option>x86_64</option><option>aarch64</option></select></label>
+          <output id="package" aria-live="polite"></output>
+        </div>
+        <h2>Debian / Ubuntu 安装示例</h2>
+        <p>以下文件名只适用于 3.3 Electro stable.2。在包所在目录打开终端，用系统包架构复核。换版本时改用实际文件名。</p>
+        <pre><code>arch=$(dpkg --print-architecture)
+pkg="sidera_3.3-Electro-stable.2_${arch}.deb"
+sha256sum "$pkg"
+dpkg-deb -f "$pkg" Version Architecture Depends Recommends</code></pre>
+        <p>把校验值与该版本发布记录逐字核对。这个版本的 DEB 需要 libc6 ≥ 2.30 和 libgcc-s1。登记 WPS 加载项与安装 GNOME 扩展还要有 Python 3。确认无误后在同一终端执行。</p>
+        <pre><code>sudo apt install "./$pkg"</code></pre>
+        <h2>Fedora 与 Arch Linux</h2>
+        <p>只选与本机匹配的一行。以下为 x86_64 示例，ARM64 将文件名里的 x86_64 换成 aarch64。离线教室还需备好对应发行版的依赖包。</p>
+        <pre><code>sudo dnf install ./sidera-3.3-Electro.stable.2.x86_64.rpm
+sudo pacman -U ./sidera-3.3_electro_stable.2-1-x86_64.pkg.tar.zst</code></pre>
+        <p class="note caution"><b>遇到包名相同先停一下。</b>旧 C++ 版也叫 sidera。确认旧包、配置备份与恢复流程齐全再升级。旧款 ARM64 教室 U 盘套件用原套件恢复，不要直接替换其中的包。</p>
+      </article>
+      <article id="connect" data-short="启动入口与 WPS 登记" data-keys="Wayland GNOME 扩展 X11 XWayland 兼容模式 桌面快捷方式 批注联动 加载项 重新登记">
+        <h1>用授课账号连上 WPS</h1>
+        <p class="lead">系统包装好后，回到平时上课的账号。星罗、WPS 和用户扩展都在这个账号里运行。机房管理员账号上连得通，换到授课账号要再验一次。</p>
+        <h2>从应用菜单选入口</h2>
+        <table>
+          <thead><tr><th>桌面会话</th><th>第一次怎么开</th></tr></thead>
+          <tbody>
+            <tr><td>X11</td><td>打开「Sidera」。检查桌面合成器是否开启，再试透明显示和切回光标后的点按。</td></tr>
+            <tr><td>GNOME Wayland</td><td>用普通账号运行 <code>sidera-gnome-install</code>，保存工作，注销并重新登录。再开「Sidera（GNOME 原生）」。</td></tr>
+            <tr><td>支持 layer-shell<br>的 Wayland 桌面</td><td>先开「Sidera」，分别测翻页、截图和剪贴板。能写字不代表这三项都可用。</td></tr>
+            <tr><td>需要 XWayland</td><td>先保存批注，从托盘退出星罗，再开「Sidera（兼容模式）」。记录原入口，以便切回。</td></tr>
+          </tbody>
+        </table>
+        <p>桌面上的「Sidera」会自动选模式。若授课账号缺少这个图标，在该账号运行 <code>sidera --desktop-shortcut install</code>。禁用桌面目录时直接从应用菜单启动。</p>
+        <h2>再连 WPS 演示</h2>
+        <ol class="steps">
+          <li>请老师先保存文档，完全退出 WPS。启动星罗，让它为当前用户登记加载项。已经运行的星罗可在保存批注后退出再开。</li>
+          <li>打开 WPS 演示，加载测试课件。点「批注联动 → 连接状态」，再把课件切到前台。对照页码，从中间一页点「播放」，确认从这页开始。</li>
+          <li>没有「批注联动」时，保存并退出 WPS。在星罗「设置 → 加载项」点「重新登记加载项」。若安装包提供登记命令，也可用普通用户运行 <code>sidera-wps-addin-install</code>。</li>
+          <li>重开 WPS 再试。如果选项卡仍未出现，核对是否允许 JS 加载项。手工排查前备份登记文件，保留其他加载项在 <code>publish.xml</code> 里的条目。</li>
+        </ol>
+        <p class="note"><b>验到页码和跳页为止。</b>连接状态只说明本地服务能应答。侧栏只有 Esc 或箭头能翻页，都不能当作完整联动的验收结果。</p>
+        <p><b>课件两边容易被挡住，</b>先试「外观 → 定时淡化工具栏」，两侧各自闲置 6 秒后变淡。若有「实验性功能 → 智能淡化工具栏」，开启后会关掉定时淡化。智能模式下，挡住内容的一侧会淡化背景，留白侧保持原样。判断不了的那侧仍等 6 秒。</p>
+      </article>
+      <article id="accept" data-short="样机试讲验收" data-keys="验收表 勾选 测试 缓存 1–10 不透明度 工具栏启动位置 淡化 实验性 新版设置窗口">
+        <h1>让任课老师完整试讲一次</h1>
+        <p class="lead">用一份至少 13 页的普通课件，在第 2 页放一段单击动画。用班里平时的投影方式、分辨率和缩放。每项按实际结果打勾，没通过的记在下面。</p>
+        <div class="record">
+          <label>教室 / 设备<input autocomplete="off" maxlength="28"></label>
+          <label>版本 / 入口<input autocomplete="off" maxlength="36"></label>
+          <label>日期<input autocomplete="off" maxlength="16"></label>
+        </div>
+        <div class="checkhead"><h2>样机验收单</h2><span class="screen"></span></div>
+        <div class="checks" id="acceptance">
+          <label><input type="checkbox"><span><b>触控。</b>两侧各选一次笔，四角连写，再用橡皮擦。比对投影和触屏，笔尖落点一致。切回光标，能点中课件按钮。</span></label>
+          <label><input type="checkbox"><span><b>放映。</b>从第 2 页开始，写一个圈，播一步动画再退一步。仍在同一页，圈留在原位。切到第 3 页，圈随页面切走。</span></label>
+          <label><input type="checkbox"><span><b>跳页。</b>连续翻到第 13 页，点页码，输入 2，点缩略图回到第 2 页。原来的圈仍在。若只能用「跳转」，单记预览异常。</span></label>
+          <label><input type="checkbox"><span><b>白板。</b>在两页分别写字、插图，逐页截图，退出后原课件批注恢复。再进白板，应回到空白第 1 页。</span></label>
+          <label><input type="checkbox"><span><b>留图。</b>结束放映前截一张，回桌面再截一张。检查三类 PNG，分别打开确认内容。另试粘贴到文档，单列剪贴板结果。</span></label>
+          <label><input type="checkbox"><span><b>再启动。</b>保存后退出并重开星罗和 WPS，检查版本、侧栏位置和联动。逐个核对实际授课账号。</span></label>
+        </div>
+        <h2>最后调到老师够得着的位置</h2>
+        <div class="pair small">
+          <figure><img src="figures/classroom-settings.png" alt="原版设置外观页面里的工具栏大小、启动位置和定时淡化选项"></figure>
+          <div><p>从托盘开「设置 → 外观」。0% 靠顶，100% 靠底。高屏可先试 75%。临时拖动侧栏不改变下次的启动位置。</p><p>在「常规」调页面预览缓存。当前源码默认前后各 5 页，可设 1–10 页。已有配置或旧包数值可能不同。预览缓存不能用来保存板书。</p></div>
+        </div>
+        <p class="fine">需要英文设置时，若「实验性功能」里有「新版设置窗口」，启用后关闭并重开设置，点 English。只切换设置窗口的语言，工具栏和白板仍是中文。</p>
+        <label class="remarks">未通过项 / 复测结果<textarea rows="2" maxlength="400" placeholder="记下设备、现象和复测结果，打印本册可保留填写内容。"></textarea></label>
+      </article>
+      <article id="support" data-short="排障、升级与回退" data-keys="日志 诊断 兼容模式 黑屏 延迟 卸载 回滚 卡顿 启动错误 备份">
+        <h1>换回能上课的状态，再查原因</h1>
+        <p class="lead">先记教室、时间、星罗和 WPS 版本、桌面会话、启动入口以及哪块屏异常。每次只改一项，用同一份课件、同一个动作复测。</p>
+        <h2>两个“兼容”影响的地方不同</h2>
+        <table>
+          <thead><tr><th>遇到的现象</th><th>先试哪一项</th></tr></thead>
+          <tbody>
+            <tr><td>能启动，投影黑屏、闪烁或笔迹不刷新</td><td>记下「设置 → 常规」显示的渲染后端。保存后打开「渲染兼容模式」，重启星罗，用 CPU 复测。要还原，关闭后再重启。</td></tr>
+            <tr><td>当前桌面下覆盖、点按或触控有问题</td><td>保存并退出星罗，改开应用菜单里的「Sidera（兼容模式）」。这个入口走 X11 或 XWayland。复测后可退出并切回原入口。</td></tr>
+            <tr><td>兼容模式下连写总落后于笔尖</td><td>若实验性功能里有「优先响应书写」和「减少工具栏重绘」，先单开第一项，关闭后再单开第二项。用同一行字比较书写与擦除。</td></tr>
+          </tbody>
+        </table>
+        <h2>带着故障发生的时间去查</h2>
+        <dl class="log">
+          <dt>启动无界面</dt><dd><code>${XDG_STATE_HOME:-$HOME/.local/state}/sidera/startup-error.log</code></dd>
+          <dt>工具栏或触控</dt><dd>「设置 → 关于」里的「系统诊断」「运行日志」，另查 <code>~/sidera-diagnostic.log</code>。</dd>
+          <dt>联动异常</dt><dd><code>~/wps-api-debug.log</code>。记下是否同时打开多个演示窗口，再用单窗口复现。</dd>
+          <dt>GNOME 扩展</dt><dd><code>journalctl --user -b -g Sidera</code>，核对扩展是否启用、更新后是否已重新登录。</dd>
+        </dl>
+        <h2>更新和回退</h2>
+        <ol class="steps">
+          <li>先存图、保存文档并退出两款程序。备份授课账号的配置，默认是 <code>~/.config/sidera/config</code>，保留原包、版本和启动参数。</li>
+          <li>只更新样机。重开星罗看「设置 → 关于」，再开 WPS。GNOME 扩展有更新时保存工作、注销重登，再跑一遍试讲验收。</li>
+          <li>影响上课就暂停推广。先还原改过的设置或入口。仍有问题，退出程序，用发行版包管理器装回旧版本，恢复对应的配置，再复测书写、放映和截图。</li>
+        </ol>
+        <p><b>确认停用时，</b>退出 WPS，在星罗中按需清除加载项登记，关掉进程屏蔽和自启动，退出星罗。DEB 版可用 <code>sudo apt remove sidera</code> 卸载。用户配置和 GNOME 扩展可能仍在，按账号分别核对。</p>
+        <p class="note"><b>反馈只附相关时间段。</b>去掉学生信息、用户名、个人路径和课件内容。</p>
+      </article>
+    </section>
+    <div class="turn screen" id="turn"></div>
+  </main>
+</div>
+<dialog id="zoom"><form method="dialog"><button>关闭</button></form><div><img alt=""></div><p></p></dialog>
+<dialog id="print-menu">
+  <form method="dialog"><button>关闭</button></form>
+  <h2>打印或另存为 PDF</h2>
+  <p>推荐使用 A4 纵向、100% 比例，关闭浏览器页眉和页脚。</p>
+  <div id="print-options"></div>
+</dialog>
+<script src="guide.js"></script>
+</body>
+</html>

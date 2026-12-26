@@ -20,7 +20,7 @@ pub fn app_icon(size: u32) -> Option<tiny_skia::Pixmap> {
 
 #[derive(Clone, Copy)]
 pub enum Glyph {
-    Cursor, Pen, Eraser, Up, Down, More, Screenshot, Clock, CollapseLeft, CollapseRight,
+    Cursor, Pen, Eraser, Up, Down, More, Screenshot, ScreenshotCompact, Clock, CollapseLeft, CollapseRight,
     Trash, Undo, Restore, Board, CloseBoard, BoardColor, StartShow, EndShow,
     Settings, Flask, Code, Check, Info, Warning, Document, Left, Right, Reset, Exit,
 }
@@ -29,16 +29,20 @@ fn paint(ink: Color) -> Paint<'static> {
     Paint { shader: Shader::SolidColor(ink), anti_alias: true, ..Default::default() }
 }
 
+fn stroke(ctx: &mut Ctx, p: &Path, ink: Color, width: f32) {
+    ctx.pm.stroke_path(p, &paint(ink), &Stroke {
+        width, line_cap: LineCap::Round, line_join: LineJoin::Round,
+        ..Default::default()
+    }, ctx.tr, None);
+}
+
 fn path(ctx: &mut Ctx, p: Option<Path>, fill: Option<Color>, outline: Option<Color>) {
     let Some(p) = p else { return };
     if let Some(fill) = fill {
         ctx.pm.fill_path(&p, &paint(fill), FillRule::Winding, ctx.tr, None);
     }
     if let Some(outline) = outline {
-        ctx.pm.stroke_path(&p, &paint(outline), &Stroke {
-            width: 1.8, line_cap: LineCap::Round, line_join: LineJoin::Round,
-            ..Default::default()
-        }, ctx.tr, None);
+        stroke(ctx, &p, outline, 1.8);
     }
 }
 
@@ -127,7 +131,9 @@ pub fn draw(ctx: &mut Ctx, glyph: Glyph, x: f32, y: f32, size: f32, ink: Color, 
         Glyph::More => {
             for x in [5.0, 12.0, 19.0] { g.fill_circle(x, 12.0, 1.65, ink); }
         }
-        Glyph::Screenshot => {
+        Glyph::Screenshot | Glyph::ScreenshotCompact => {
+            // The captioned and icon-only buttons can overlap in size at different toolbar scales.
+            let width = if matches!(glyph, Glyph::ScreenshotCompact) { 1.5 } else { 2.0 };
             let mut p = PathBuilder::new();
             p.move_to(5.0, 7.0); p.line_to(7.0, 7.0); p.line_to(9.0, 4.5);
             p.line_to(15.0, 4.5); p.line_to(17.0, 7.0); p.line_to(19.0, 7.0);
@@ -135,9 +141,8 @@ pub fn draw(ctx: &mut Ctx, glyph: Glyph, x: f32, y: f32, size: f32, ink: Color, 
             p.quad_to(21.0, 20.0, 19.0, 20.0); p.line_to(5.0, 20.0);
             p.quad_to(3.0, 20.0, 3.0, 18.0); p.line_to(3.0, 9.0);
             p.quad_to(3.0, 7.0, 5.0, 7.0); p.close();
-            path(&mut g, p.finish(), None, Some(ink));
-            let mut p = PathBuilder::new(); p.push_circle(12.0, 13.0, 3.5);
-            path(&mut g, p.finish(), None, Some(ink));
+            p.push_circle(12.0, 13.0, 3.5);
+            if let Some(p) = p.finish() { stroke(&mut g, &p, ink, width); }
         }
         Glyph::Clock => {
             let mut p = PathBuilder::new();
