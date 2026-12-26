@@ -4,6 +4,8 @@
 
 这里保留改版前首页引用的 6 张 GitHub 附件，以及仓库中各个时期的截图。两组图片来自不同时间，按钮位置、名称和可用功能可能有差异。核对新版界面时可直接查看[工具栏启动位置](../readme/3.3-main/toolbar-startup-position.png)、[白板光标](../preview/whiteboard-tools.png)和[恢复按钮](../preview/classroom-restore-transition.png)。
 
+这里的图片用于查阅界面历史。要找上课时点「截图」保存的 PNG，请按[课堂截图目录](../../../README.md#查找课堂截图)查找。核对新版设置的主页、二级弹窗和波纹时，可用[预览命令](../preview/README.md#生成当前代码的预览)生成当前代码的样张。
+
 | 场景 | 旧首页附件 | 仓库留存图片 |
 | --- | --- | --- |
 | 放映前 | [查看原图](https://github.com/user-attachments/assets/777ce3fc-e76c-4650-86ba-12a4c1845ea6) | [课件与工具栏](ppt-before-showing.png) |

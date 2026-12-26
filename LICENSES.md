@@ -19,5 +19,6 @@
 | Wayland 协议 | [协议 XML](protocols/) 的版权及许可段落 |
 | Xwayland 回补 | [来源、适用版本与补丁说明](compat/xwayland-24.1.10/README.md) |
 | 图标和预览 | [原始图标与导出方式](assets/source/README.md) · [界面预览来源](docs/assets/preview/README.md) |
+| 启动画面和教室手册 | [启动插画](assets/source/startup-ink.png)与应用图标分开存放。手册的课件、白板和操作图来源见[手册维护说明](docs/classroom/README.md#维护) |
 
 部分历史发行包随附 `THIRD_PARTY_NOTICES.md`。请检查所选发行页的附件和包内文件，不能假定每个版本都提供同名附件。新增第三方代码或素材时，请同时记录来源、版本和许可。

@@ -14,8 +14,9 @@
 
 1. 在「设置 → 关于」记录版本。注明下载的安装包、架构、启动入口，或自行构建时使用的提交号。
 2. 记录操作系统、实际后端、桌面版本、显示缩放、多屏与输入设备。Linux 还请注明 X11 或 Wayland 会话。若画面异常，补充显卡驱动、渲染后端和「设置 → 常规 → 渲染兼容模式」的状态。切换这个开关后需重启星罗再复测。
-3. WPS 相关问题请附演示版本、联动状态、是否放映和窗口数量。翻页问题请附页面顺序、「设置 → 常规 → 页面预览缓存」开关状态和前后缓存页数。
-4. 只提交脱敏后的必要片段。请移除课件、学生信息、令牌、个人路径和无关窗口。日志位置见[教室部署指南](README.classroom.md#排查与反馈)。
+3. WPS 相关问题请附演示版本、联动状态、是否放映和窗口数量。翻页问题请附页面顺序、「设置 → 常规 → 页面预览缓存」开关状态和前后缓存页数。淡化异常请说明左右两侧各有什么内容、停在第几步动画以及使用的淡化方式。
+4. 设置问题请注明使用原版面板还是新版窗口，区分首次打开、再次点托盘和重复启动。截图问题请分开记录文件保存与剪贴板粘贴的结果。
+5. 只提交脱敏后的必要片段。请移除课件、学生信息、令牌、个人路径和无关窗口。日志位置见[教室部署指南](README.classroom.md#排查与反馈)。
 
 Debian 系统可用 `dpkg-query -W sidera` 核对安装版本，`dpkg --print-architecture` 核对系统架构，`getconf GNU_LIBC_VERSION` 查看系统库。
 
@@ -39,14 +40,18 @@ cd Sidera-annotation
 | 变更 | 建议检查 |
 | --- | --- |
 | Markdown、链接、截图 | `python3 tools/check_markdown.py`，另看[文档维护](#文档维护) |
+| 教室手册 | `node docs/classroom/build.cjs` 生成离线网页。制作 PDF 时加 `--pdf`，检查[分册与目录](docs/classroom/README.md#发到教室) |
 | Rust 编译 | `(cd rust && cargo check --tests --examples --locked)`，这一步仅编译 |
 | Rust 隔离回归 | `python3 tools/test_rust.py`。分别追加 `--x11`、`--wayland` 检查图形协议 |
 | 桌面界面 | `(cd rust && cargo run --locked --example render_ui -- /tmp/sidera-preview)`，另见[主题预览](docs/assets/preview/README.md) |
-| WPS 加载项 | `python3 wps-addin/tests/test_install.py` 和 `node --test wps-addin/tests/bridge.test.cjs wps-addin/tests/state-sync.test.cjs` |
+| 新版设置 | `(cd rust && cargo run --locked --example render_ui -- /tmp/sidera-preview --settings-window)`，核对中英文、深浅主题和二级弹窗 |
+| WPS 加载项 | `python3 wps-addin/tests/test_install.py` 和 `node --test wps-addin/tests/bridge.test.cjs wps-addin/tests/state-sync.test.cjs wps-addin/tests/layout.test.cjs` |
 | GNOME 扩展 | `node --test compat/gnome-extension/tests/*.test.mjs`，再核对目标 Shell 版本 |
 | C++ 旧版 | `make -C cpp test` 和 `python3 cpp/tests/test_core_state.py` |
 | 旧版 U 盘工具 | `python3 tools/usb-kit/test_usb_kit.py`，核对保留原版和恢复流程 |
 | DEB 打包 | `python3 rust/tests/test_build_deb.py`，再核对实际产物 |
+
+改动智能淡化时，另运行 `python3 tools/test_rust.py wps::slide_layout`。按[放映布局检查](docs/TEST_ENVIRONMENT.md#放映布局检查)分别记录模拟接口、WPS 实际放映和内置加载项直连结果。提交日志前移除课件信息，不附带临时导出的图片。
 
 ### 打包与系统兼容性
 
@@ -58,6 +63,8 @@ cd Sidera-annotation
 ## 文档维护
 
 [文档目录](docs/README.md)按使用场景组织入口。更新时尽量让变化频繁的信息只在一处维护。
+
+描述尚未发布的功能时，记在[开发中](CHANGELOG.md#unreleased)并更新[功能对照](docs/releases/README.md#功能对照)。下载链接、安装示例与校验值仍对应已发布的标签。历史报告保留原始日期和测试结果，另加指向现行说明的链接。
 
 | 如果改了 | 请同步核对 |
 | --- | --- |

@@ -60,7 +60,9 @@ S01–S28 沿用[早期复查](audit/REVIEW_2026-10-24.md)的编号，便于追�
 
 ### S05 — 页缓存静默丢失与容量差异
 
-3.3 正式版默认保留当前页前后各 3 页的原始位图，可在「设置 → 常规」调整范围。关闭「页面预览缓存」后，Rust 按画布大小保留近期的原始位图，较旧页无损压缩。单份缓存超过 32 MiB 或进程级用量超过 64 MiB 时会尝试将压缩数据写入磁盘。C++ 的[独立实现](../cpp/src/page_cache.h)按每份 32 MiB 处理。
+3.3 stable.2 默认前后各 3 页。当前源码的页面预览缓存默认保留当前页前后各 5 页的原始位图，可在「设置 → 常规」调整为每侧 1–10 页。关闭「页面预览缓存」后，Rust 按画布大小保留近期的原始位图，较旧页无损压缩。单份缓存超过 32 MiB 或进程级用量超过 64 MiB 时会尝试将压缩数据写入磁盘。C++ 的[独立实现](../cpp/src/page_cache.h)按每份 32 MiB 处理。
+
+复测时可在第 2 页写字，翻到第 13 页后再跳回，核对原笔迹能否恢复。只检查缩略图无法发现所有笔迹丢失问题。关闭缓存后再做一轮，步骤见[安装后试讲](../README.classroom.md#试讲验收)。
 
 **修复情况。** [切页逻辑](../rust/src/app.rs)在载入页面后更新批注和白板的缓存范围。RC1 的 `evict_outside_window` 会先移除范围外的所有快照，却只为原始位图重新插入记录。提交 `4c32b86` 修改了[缓存实现](../rust/src/page_cache.rs)，移出范围时只转换 `Raw` 快照，保留已有的 `Png` 和 `File` 索引。
 
@@ -116,6 +118,8 @@ Linux 通过 [install.sh](../wps-addin/install.sh) 合并当前用户的 WPS 登
 
 Rust 已有持久线程、Wayland data-control 和 GNOME Shell PNG 剪贴板路径；XWayland 截图走 Portal。C++ offscreen 后端不能保证桌面剪贴板，现只准确记录 PNG 保存。各桌面向 WPS 粘贴、程序退出后无剪贴板管理器的行为仍需实机验证。
 
+排查时先到[截图目录](../README.md#查找课堂截图)打开 PNG，再试粘贴。记录点按钮时处于白板、放映还是桌面，以及实际保存路径。放映中点开白板再截图，文件应归入白板。反馈时请隐去课件名。
+
 ### S17 — Portal 截图请求生命周期
 
 Rust 提前订阅响应、唯一 token、单请求并发、超时关闭与本地 URI 校验已实现；URI 测试已执行。C++ 增加格式/stride/大小校验、超时和 Y 翻转处理。Portal 服务缺失、取消、截图颜色及真实粘贴尚未验收。
@@ -164,11 +168,13 @@ Rust 汇总各份页缓存的内存用量，保留少量原始位图以减少翻
 
 ### S26 — 重复业务和隐含所有权
 
-[共享核心](../rust/src/lib.rs)已抽出画布、选页、框选、图形、设置和平台接口。动作分派、WPS 生命周期及定时更新仍有较多逻辑集中在同一文件。C++ 已共用桥和页缓存，页面与输入所有权仍需分步整理，见[重构计划](REFACTOR_PLAN.md)。
+[共享核心](../rust/src/lib.rs)已抽出画布、选页、框选、图形、设置和平台接口。[设置输入](../rust/src/settings_input.rs)、[独立窗口](../rust/src/settings_panel/window.rs)与[放映布局](../rust/src/wps/slide_layout.rs)可单独排查。动作分派、WPS 生命周期及定时更新仍有较多逻辑集中在同一文件。C++ 已共用桥和页缓存，页面与输入所有权仍需分步整理，见[重构计划](REFACTOR_PLAN.md)。
 
 ### S27 — CI、文档与元数据
 
 [常规 CI](../.github/workflows/ci.yml)在向 `main` 提交 PR 和推送到 `main` 时运行，覆盖 Linux Rust、C++、加载项、GNOME 模块和 Markdown。Windows 构建、真实触屏和发行包需另行验证。
+
+Markdown 检查只核对本地文件和标题锚点。教室手册的页面切换、离线资源和打印分页需[另外检查](classroom/README.md#维护)。
 
 [双架构工作流](../.github/workflows/release.yml)、[ARM64 补包工作流](../.github/workflows/release-arm64.yml)和[元数据脚本](../tools/release_metadata.py)均接受 `v3.3-Electro-stable.2`。此前关于拒绝 3.3 标签的记录适用于旧脚本。
 

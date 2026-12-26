@@ -2,7 +2,7 @@
 
 [返回首页](../README.md) · [选择安装包](../README.md#安装与开始使用) · [看课堂演示](../README.md#界面预览) · [查看更新](../CHANGELOG.md)
 
-本指南介绍 Sidera `main` 分支的 Rust 实现。先在「设置 → 关于」核对版本。下载的安装包、正在阅读的分支和教室里实际运行的版本可能不同。
+按下面的使用场景找文档。功能说明以当前 Rust 源码为准。自编译程序与发行包可能显示同一版本号，请用安装包文件名或源码提交号核对[功能差异](releases/README.md#功能对照)。
 
 [3.3 stable.2 的发行记录](releases/README.md#33-electro-stable2)列出安装包、标签与校验值。核对桌面快捷方式、启动位置或开发者选项时，请看[3.3 stable.2 更新记录](../CHANGELOG.md#stable2)。
 
@@ -10,12 +10,18 @@
 
 | 我想做什么 | 从哪里开始 |
 | --- | --- |
+| 先看一节课怎么用 | [老师](classroom/README.md#老师) · [电教委员](classroom/README.md#电教委员) · [电教主任](classroom/README.md#电教主任) |
+| 给教室电脑和备课组分发教程 | [离线 HTML 和 PDF 分册](classroom/README.md#发到教室) |
 | 给 Linux 教室安装、升级或卸载星罗 | [教室部署指南](../README.classroom.md) · [安装后试讲](../README.classroom.md#试讲验收) |
 | 在 Windows 电脑使用星罗 | [Windows 版](../windows/README.md) |
 | 从当前页放映，找回页码和翻页按钮 | [WPS 联动](../wps-addin/README.md) · [按钮与页码状态](../wps-addin/README.md#按钮与页码状态) |
 | 限时练习、暂停和重置 | [课堂计时器](SETTINGS_DESIGN.md#课堂计时器) |
 | 调整掌擦或轻点关闭画笔面板的灵敏度 | [开发者选项](SETTINGS_DESIGN.md#开发者选项) |
 | 调整工具栏、白板和主题 | [设置指南](SETTINGS_DESIGN.md) · [深色模式](DARK_MODE.md) |
+| 打开新版设置、切换语言或预览启动位置 | [新版设置窗口](SETTINGS_DESIGN.md#新版设置窗口) · [重复打开时的提示](SETTINGS_DESIGN.md#动效) |
+| 放映时只有一边工具栏变淡 | [左右遮挡和闲置计时](SETTINGS_DESIGN.md#放映工具栏) · [布局缓存](../wps-addin/README.md#放映布局与隐私) |
+| 找课件和白板截图 | [目录和文件名](../README.md#查找课堂截图) · [共享电脑上的隐私](../SECURITY.md#权限与已知边界) |
+| 兼容模式下快速书写有延迟 | [分别试用两项书写设置](SETTINGS_DESIGN.md#兼容模式书写) |
 | 在 GNOME Wayland 上使用原生入口 | [安装和更新扩展](../compat/gnome-extension/README.md) |
 | 排查没有笔迹、无法点按或启动失败 | [先收集诊断信息](../README.classroom.md#排查与反馈) · [已知问题](ISSUES.md) · [验证范围](TEST_ENVIRONMENT.md) |
 | 在特定的旧款 ARM64 教室恢复原版 | [旧版 U 盘工具](../tools/usb-kit/README.md)仅适用于该文档指定的包和环境 |
