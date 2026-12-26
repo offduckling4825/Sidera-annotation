@@ -86,20 +86,53 @@ fn settings_ripple_starts_at_the_physical_frame_even_over_a_dialog() {
         ui::draw_settings_window(&app, &fonts, None, &mut pm, scale);
         let base = pm.clone();
         app.settings_ui.ripple.start(0);
-        for elapsed in [0, 180, 300, 380] {
+        for elapsed in [0, 120, 300, 380] {
             app.settings_ui.ripple.advance(elapsed);
             ui::draw_settings_window(&app, &fonts, None, &mut pm, scale);
             for inset in [0, 16, 34] {
                 let d = (inset as f32 * scale) as u32;
-                let visible = inset == 0 || (inset == 16 && elapsed > 0);
+                let visible = inset == 0;
                 for (x, y) in [(d, h / 2), (w - 1 - d, h / 2), (w / 2, d), (w / 2, h - 1 - d)] {
                     assert_eq!(pm.pixel(x, y) != base.pixel(x, y), visible,
                         "unexpected ripple at {x},{y} after {elapsed} ms, scale {scale}");
                 }
             }
+            if maximized {
+                assert!(ui::ripple::settings_window_halo(&app, w, h, scale).is_none());
+                // At the screen boundary the crests travel out of the last
+                // ten logical pixels. Nothing should sweep across the title.
+                if elapsed <= 120 {
+                    let strength = |inset: f32| {
+                        let x = (inset * scale) as u32;
+                        let p = pm.pixel(x, h / 2).unwrap();
+                        let b = base.pixel(x, h / 2).unwrap();
+                        u32::from(p.red().abs_diff(b.red())) + u32::from(p.green().abs_diff(b.green()))
+                            + u32::from(p.blue().abs_diff(b.blue()))
+                    };
+                    // Compare the two crests' positions, ignoring the soft glow.
+                    if elapsed == 0 {
+                        assert!(strength(10.0) > strength(6.0));
+                    } else {
+                        assert!(strength(6.0) > strength(10.0));
+                    }
+                }
+            } else {
+                let (halo, pad) = ui::ripple::settings_window_halo(&app, w, h, scale).unwrap();
+                let pad = pad as u32;
+                let (cx, cy) = (pad + w / 2, pad + h / 2);
+                assert_eq!(halo.pixel(cx, cy).unwrap().alpha(), 0);
+                let profile = |d| [(pad - 1 - d, cy), (pad + w + d, cy),
+                    (cx, pad - 1 - d), (cx, pad + h + d)]
+                    .map(|(x,y)| halo.pixel(x, y).unwrap().alpha());
+                let outermost = (0..pad).rev().find(|&d| profile(d).iter().all(|&a| a > 10)).unwrap();
+                let expected = match elapsed { 0 => 0.0, 120 => 12.8, 300 => 28.0, _ => 33.2 };
+                assert!((outermost as f32 / scale - expected).abs() <= 5.0);
+                assert_eq!(profile(pad - 1), [0; 4]);
+            }
             assert_eq!(pm.pixel(0, 0).unwrap().alpha(), base.pixel(0, 0).unwrap().alpha());
         }
         assert!(app.settings_ui.ripple.advance(800));
+        assert!(ui::ripple::settings_window_halo(&app, w, h, scale).is_none());
         ui::draw_settings_window(&app, &fonts, None, &mut pm, scale);
         assert_eq!(pm.data(), base.data());
     }

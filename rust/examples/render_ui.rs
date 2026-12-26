@@ -176,6 +176,10 @@ fn settings_windows(out: &Path, fonts: &Fonts, gallery: bool) {
         let mut image =
             Pixmap::new((app.screen_w as f32 * scale) as u32, (app.screen_h as f32 * scale) as u32).unwrap();
         ui::draw_settings_window(app, fonts, icon.as_ref(), &mut image, scale);
+        if let Some((mut halo, pad)) = ui::ripple::settings_window_halo(app, image.width(), image.height(), scale) {
+            paste(&mut halo, &image, pad as f32, pad as f32, 1.0);
+            image = halo;
+        }
         image.save_png(out.join(format!("settings-window-{name}.png"))).unwrap();
     };
     for language in [Language::Chinese, Language::English] {

@@ -261,6 +261,12 @@ pub(crate) fn exercise_native_settings(rt: Rt, mut app: App, x11: bool) {
     assert_eq!(rt.dirty_len(), 0, "a relaunch only invalidates the settings window");
     assert_eq!(coverage(&app), [0, 0]);
     rt.flush_dirty(&app);
+    present(&rt, &mut app, &mut ip, "Sidera Settings");
+    app.settings_ui.window.as_ref().unwrap().check_halo(true);
+    assert!(app.settings_ui.ripple.advance(now_ms() + 800));
+    redraw_settings_ripple(&rt, &app);
+    present(&rt, &mut app, &mut ip, "Sidera Settings");
+    app.settings_ui.window.as_ref().unwrap().check_halo(false);
     for id in [ui::SliderId::Alpha, ui::SliderId::Scale] {
         let r = app.settings_ui.fluent.map.borrow().find(Action::Slide(id)).unwrap().visible;
         let y = r.y + r.h / 2;

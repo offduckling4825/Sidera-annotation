@@ -18,7 +18,7 @@ printf '%s\n' "$preview"
 ```
 
 - [render_ui](../../../rust/examples/render_ui.rs) 展示启动状态、拖动反馈、工具栏、选页和设置。缺少中文字形时，可在输出路径后再传一个实际存在的字体文件路径。
-- 加 `--settings-window` 生成新版设置样张。比较 `settings-window-zh-ripple.png`（220 毫秒）和常规预览的 `settings-ripple.png`（270 毫秒），检查新版向内、原版覆盖层向外的波纹。`relaunch-ripple.png` 同时展示重复启动时的工具栏提示。
+- 加 `--settings-window` 生成新版设置样张。比较[新版窗口的波纹](../readme/3.3-main/settings-window-zh-ripple.png)（220 毫秒）和常规预览的 `settings-ripple.png`（270 毫秒），检查两种设置界面的波纹是否都从边框向外扩散。新版样张在窗口四周保留透明区域，便于查看外圈。`relaunch-ripple.png` 同时展示重复启动时的工具栏提示。
 - [render_themes](../../../rust/examples/render_themes.rs) 的 `--compact` 用于快速检查配色。改用 `--settings` 检查多种窗口尺寸，省略选项生成完整主题样张。
 - 预览程序使用模拟的课件状态，不启动桌面后端。首页另用了示例课件和笔迹，以上命令生成的是内置场景。触控、放映、性能和缩放仍需按[测试环境](../../TEST_ENVIRONMENT.md)实际验证。
 

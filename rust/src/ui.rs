@@ -11,7 +11,7 @@ use crate::app::App;
 #[path = "ui/classroom_timer.rs"]
 mod classroom_timer;
 #[path = "ui/ripple.rs"]
-mod ripple;
+pub(crate) mod ripple;
 pub(crate) use ripple::Ripple;
 pub(crate) use classroom_timer::{display_region as timer_display_region, panel_region as timer_panel_region};
 use crate::text::Fonts;

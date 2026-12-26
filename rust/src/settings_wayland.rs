@@ -6,7 +6,7 @@ use smithay_client_toolkit::{
     activation::{ActivationHandler, ActivationState, RequestData},
     compositor::{CompositorHandler, CompositorState, Region},
     delegate_activation, delegate_compositor, delegate_output, delegate_pointer, delegate_registry,
-    delegate_seat, delegate_shm, delegate_xdg_shell, delegate_xdg_window,
+    delegate_seat, delegate_shm, delegate_subcompositor, delegate_xdg_shell, delegate_xdg_window,
     output::{OutputHandler, OutputState},
     reexports::{calloop::EventLoop, calloop_wayland_source::WaylandSource},
     registry::{ProvidesRegistryState, RegistryState},
@@ -15,15 +15,16 @@ use smithay_client_toolkit::{
         Capability, SeatHandler, SeatState,
     },
     shell::{
-        xdg::{window::{Window, WindowConfigure, WindowDecorations, WindowHandler}, XdgShell},
+        xdg::{window::{Window, WindowConfigure, WindowDecorations, WindowHandler}, XdgShell, XdgSurface},
         WaylandSurface,
     },
     shm::{slot::{Buffer, SlotPool}, Shm, ShmHandler},
+    subcompositor::SubcompositorState,
 };
 use tiny_skia::{Pixmap, PixmapPaint, Transform};
 use wayland_client::{
     globals::registry_queue_init,
-    protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_shm, wl_surface, wl_touch},
+    protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_shm, wl_subsurface, wl_surface, wl_touch},
     Connection, Dispatch, Proxy, QueueHandle, WEnum,
 };
 use wayland_protocols::wp::fractional_scale::v1::client::{
@@ -76,6 +77,7 @@ struct Devices {
 
 struct State {
     window: Window,
+    halo: Option<Halo>,
     title: &'static str,
     compositor: CompositorState,
     registry: RegistryState,
@@ -105,6 +107,49 @@ struct State {
     repeat: Option<Repeat>,
 }
 
+/// A synchronized decoration follows the toplevel during moves. It has no
+/// input region and never contributes to the size reported to xdg-shell.
+struct Halo {
+    role: wl_subsurface::WlSubsurface,
+    surface: wl_surface::WlSurface,
+    visible: bool,
+}
+
+impl Halo {
+    fn hide(&mut self) {
+        if self.visible {
+            self.surface.attach(None, 0, 0);
+            self.surface.commit();
+            self.visible = false;
+        }
+    }
+
+    fn paint(&mut self, app: &App, size: (i32, i32), scale: f64, pool: &mut SlotPool) -> Result<()> {
+        let factor = if self.surface.version() >= 3 { scale.round().clamp(1.0, 4.0) as i32 } else { 1 };
+        let Some((pm, pad)) = ui::ripple::settings_window_halo(app, (size.0 * factor) as u32,
+            (size.1 * factor) as u32, factor as f32) else {
+            self.hide();
+            return Ok(());
+        };
+        let (w, h) = (pm.width() as i32, pm.height() as i32);
+        let (buffer, bytes) = pool.create_buffer(w, h, w * 4, wl_shm::Format::Argb8888)?;
+        copy_bgra(&pm, bytes);
+        self.role.set_position(-pad / factor, -pad / factor);
+        if self.surface.version() >= 3 { self.surface.set_buffer_scale(factor); }
+        buffer.attach_to(&self.surface)?;
+        self.surface.damage(0, 0, w / factor, h / factor);
+        self.surface.commit();
+        self.visible = true;
+        Ok(())
+    }
+}
+
+fn copy_bgra(pm: &Pixmap, bytes: &mut [u8]) {
+    for (dst, src) in bytes.chunks_exact_mut(4).zip(pm.data().chunks_exact(4)) {
+        dst.copy_from_slice(&[src[2], src[1], src[0], src[3]]);
+    }
+}
+
 impl WaylandWindow {
     pub(crate) fn open(app: &App) -> Result<Self> {
         let connection = Connection::connect_to_env()?;
@@ -117,6 +162,14 @@ impl WaylandWindow {
         let shm = Shm::bind(&globals, &queue)?;
         let pool = SlotPool::new(4096, &shm)?;
         let surface = compositor.create_surface(&queue);
+        let halo = SubcompositorState::bind(compositor.wl_compositor().clone(), &globals, &queue)
+            .ok().and_then(|sub| {
+                let empty = Region::new(&compositor).ok()?;
+                let (role, child) = sub.create_subsurface(surface.clone(), &queue);
+                role.place_below(&surface);
+                child.set_input_region(Some(empty.wl_region()));
+                Some(Halo { role, surface: child, visible: false })
+            });
         let fractional = globals.bind::<WpFractionalScaleManagerV1, _, _>(&queue, 1..=1, ()).ok()
             .map(|manager| manager.get_fractional_scale(&surface, &queue, ()));
         let viewport = globals.bind::<WpViewporter, _, _>(&queue, 1..=1, ()).ok()
@@ -134,7 +187,7 @@ impl WaylandWindow {
         window.commit();
         connection.flush()?;
         let state = State {
-            window, title, compositor, registry: RegistryState::new(&globals),
+            window, halo, title, compositor, registry: RegistryState::new(&globals),
             seats: SeatState::new(&globals, &queue), outputs: OutputState::new(&globals, &queue),
             shm, activation: ActivationState::bind(&globals, &queue).ok(),
             devices: Vec::new(), touch: None, events: Vec::new(), pool, buffers: [None, None],
@@ -172,6 +225,7 @@ impl WaylandWindow {
         s.touch=None;
         s.configured=false;
         if active{
+            if let Some(halo) = &mut s.halo { halo.hide(); }
             s.window.wl_surface().attach(None,0,0);
         }else{
             // xdg-shell resets role state on unmap. Commit without a buffer
@@ -207,6 +261,13 @@ impl WaylandWindow {
 
     pub(crate) fn invalidate(&self) {
         self.transport.borrow_mut().state.dirty = true;
+    }
+    #[cfg(test)]
+    pub(crate) fn check_halo(&self, active: bool) {
+        let transport = self.transport.borrow();
+        let state = &transport.state;
+        let halo = state.halo.as_ref().expect("test compositor supports wl_subcompositor");
+        assert_eq!(halo.visible, active && !state.maximized);
     }
     #[cfg(test)]
     pub(crate) fn presented(&self, title: &str) -> bool {
@@ -263,7 +324,7 @@ impl WaylandWindow {
         let Some(body) = body_cache.as_mut() else { return };
         ui::draw_settings_window(app, &rt.fonts, rt.icon.as_ref(), body, render_scale as f32);
         if app.settings_ui.modern{
-            self.present(body,buffer);
+            self.present(app,body,buffer);
             return;
         }
         let mut frame_cache = self.frame.borrow_mut();
@@ -284,12 +345,12 @@ impl WaylandWindow {
         let y = (close.y + close.h / 2) as f32;
         ctx.stroke_line((x - 4.0, y - 4.0), (x + 4.0, y + 4.0), c(palette.text), 1.5);
         ctx.stroke_line((x - 4.0, y + 4.0), (x + 4.0, y - 4.0), c(palette.text), 1.5);
-        self.present(frame,buffer);
+        self.present(app,frame,buffer);
     }
 
-    fn present(&self,frame:&Pixmap,buffer:usize){
+    fn present(&self,app:&App,frame:&Pixmap,buffer:usize){
         let mut transport = self.transport.borrow_mut();
-        if let Err(error) = transport.state.present(frame, buffer) {
+        if let Err(error) = transport.state.present(app, frame, buffer) {
             log::warn!("无法绘制 Wayland 设置窗口：{error}");
             transport.state.events.push(WindowEvent::Close);
         }
@@ -307,7 +368,7 @@ impl State {
             slot.as_ref().is_none_or(|buffer| buffer.canvas(&mut self.pool).is_some()))
     }
 
-    fn present(&mut self, frame: &Pixmap, index: usize) -> Result<()> {
+    fn present(&mut self, app: &App, frame: &Pixmap, index: usize) -> Result<()> {
         let width = frame.width() as i32;
         let height = frame.height() as i32;
         if self.buffers[index].as_ref().is_none_or(|buffer|
@@ -319,8 +380,13 @@ impl State {
         }
         let buffer = self.buffers[index].as_ref().unwrap();
         let Some(bytes) = buffer.canvas(&mut self.pool) else { return Ok(()) };
-        for (dst, src) in bytes.chunks_exact_mut(4).zip(frame.data().chunks_exact(4)) {
-            dst.copy_from_slice(&[src[2], src[1], src[0], src[3]]);
+        copy_bgra(frame, bytes);
+        if let Some(halo) = &mut self.halo {
+            self.window.set_window_geometry(0, 0, self.size.0 as u32, self.size.1 as u32);
+            if let Err(error) = halo.paint(app, self.size, self.scale, &mut self.pool) {
+                halo.hide();
+                log::warn!("无法绘制设置窗口外侧波纹：{error}");
+            }
         }
         let surface = self.window.wl_surface();
         if let Some(viewport) = self.viewport.as_ref() {
@@ -444,7 +510,7 @@ impl WindowHandler for State {
 impl CompositorHandler for State {
     fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, surface: &wl_surface::WlSurface, factor: i32) {
         // wp_fractional_scale_v1 supersedes the integer surface scale when present.
-        if self.fractional.is_some() { return; }
+        if surface != self.window.wl_surface() || self.fractional.is_some() { return; }
         let factor = if surface.version() >= 3 { f64::from(factor.clamp(1, 4)) } else { 1.0 };
         if crate::app::valid_geometry(self.size.0, self.size.1, factor) {
             self.scale = factor;
@@ -681,5 +747,6 @@ delegate_pointer!(State);
 delegate_registry!(State);
 delegate_seat!(State);
 delegate_shm!(State);
+delegate_subcompositor!(State);
 delegate_xdg_shell!(State);
 delegate_xdg_window!(State);

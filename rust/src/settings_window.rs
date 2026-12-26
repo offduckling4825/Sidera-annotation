@@ -56,6 +56,28 @@ pub(crate) enum WindowEvent {
 
 impl Window {
     #[cfg(test)]
+    pub(crate) fn check_halo(&self, active: bool) {
+        match self {
+            Self::Wayland(window) => window.check_halo(active),
+            Self::X11(window) => {
+                let supported = window.supports_halo() && !window.maximized.get();
+                assert_eq!(window.halo.get().is_some(), supported && active);
+                if let Some((id, _)) = window.halo.get() {
+                    let conn = &window.x11.conn;
+                    let input = shape::get_rectangles(conn, id, shape::SK::INPUT).unwrap().reply().unwrap();
+                    assert!(input.rectangles.is_empty());
+                    let geo = conn.get_geometry(id).unwrap().reply().unwrap();
+                    let (w, h) = window.size.get();
+                    assert!(geo.width > w && geo.height > h);
+                    let pos = conn.translate_coordinates(window.id, id, 0, 0).unwrap().reply().unwrap();
+                    assert_eq!(i32::from(pos.dst_x) * 2, i32::from(geo.width - w));
+                    assert_eq!(i32::from(pos.dst_y) * 2, i32::from(geo.height - h));
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn presented(&self, title: &str) -> bool {
         match self {
             Self::Wayland(window) => window.presented(title),
@@ -167,6 +189,8 @@ pub(crate) struct X11Window {
     maximized: Cell<bool>,
     modern: bool,
     shaped: bool,
+    mapped: Cell<bool>,
+    halo: Cell<Option<(u32, Gcontext)>>,
     preview: Cell<bool>,
     chrome: RefCell<Chrome>,
     depth: u8,
@@ -301,7 +325,7 @@ impl X11Window {
             title: Cell::new(app.settings_ui.title()), net_name, utf8,
             protocols, delete, wm_state, net_wm_state, hidden, depth, dirty: Cell::new(true),
             iconify,moveresize,maximize,modern,maximized:Cell::new(false),preview:Cell::new(false),chrome:RefCell::default(),
-            shaped, dumped: Cell::new(false),
+            shaped, mapped: Cell::new(false), halo: Cell::new(None), dumped: Cell::new(false),
             frame: RefCell::new(None),
         };
         window.update_shape()?;
@@ -359,6 +383,7 @@ impl X11Window {
     fn set_preview(&self,active:bool){
         if self.preview.replace(active)==active{return}
         if active{
+            self.hide_halo();
             let _=self.x11.conn.unmap_window(self.id);
             let _=self.x11.conn.flush();
         }else{
@@ -451,20 +476,82 @@ impl X11Window {
                 Self::dump_settings_png(frame, &path.to_string_lossy());
             }
         }
-        // Respect the server's request limit when the window is maximized.
-        let limit = self.x11.conn.maximum_request_bytes().saturating_sub(64);
-        let rows = (limit / (usize::from(width) * 4)).max(1);
-        if rows >= usize::from(height) {
-            let _ = self.x11.put_pixmap_depth(self.id, self.gc, frame, 0, 0, self.depth);
-            return;
+        let _ = self.upload(self.id, self.gc, frame, self.depth);
+        if let Err(error) = self.paint_halo(app, width, height) {
+            self.hide_halo();
+            log::warn!("无法绘制设置窗口外侧波纹：{error}");
         }
-        for y in (0..u32::from(height)).step_by(rows) {
-            let lines = (u32::from(height) - y).min(rows as u32);
-            let rect = IntRect::from_xywh(0, y as i32, width.into(), lines).unwrap();
+    }
+
+    fn upload(&self, id: u32, gc: Gcontext, frame: &Pixmap, depth: u8) -> XResult<()> {
+        // Respect the server's request limit for both window and decoration.
+        let (width, height) = (frame.width(), frame.height());
+        let limit = self.x11.conn.maximum_request_bytes().saturating_sub(64);
+        let rows = (limit / (width as usize * 4)).max(1);
+        if rows >= height as usize {
+            return self.x11.put_pixmap_depth(id, gc, frame, 0, 0, depth);
+        }
+        for y in (0..height).step_by(rows) {
+            let lines = (height - y).min(rows as u32);
+            let rect = IntRect::from_xywh(0, y as i32, width, lines).unwrap();
             if let Some(strip) = frame.clone_rect(rect) {
-                let _ = self.x11.put_pixmap_depth(self.id, self.gc, &strip, 0, y as i32, self.depth);
+                self.x11.put_pixmap_depth(id, gc, &strip, 0, y as i32, depth)?;
             }
         }
+        Ok(())
+    }
+
+    fn hide_halo(&self) {
+        if let Some((id, gc)) = self.halo.take() {
+            let _ = self.x11.conn.free_gc(gc);
+            self.x11.destroy_window(id);
+        }
+    }
+
+    fn supports_halo(&self) -> bool {
+        // Rootless XWayland is composited by Wayland even on desktops that
+        // do not advertise an X11 compositing manager selection.
+        self.x11.argb_depth == 32 && (self.x11.is_xwayland || self.x11.has_compositor())
+            && (self.shaped || self.x11.shape_available())
+    }
+
+    // The settings client stays opaque. Only the temporary decoration uses
+    // ARGB. Give it an empty input shape before mapping it, even on XWayland.
+    fn paint_halo(&self, app: &App, width: u16, height: u16) -> XResult<()> {
+        if !self.mapped.get() || self.preview.get() || self.maximized.get()
+            || !app.settings_ui.ripple.active() || !self.supports_halo() {
+            self.hide_halo();
+            return Ok(());
+        }
+        let Some((pm, pad)) = ui::ripple::settings_window_halo(app, width.into(), height.into(), self.scale as f32) else {
+            self.hide_halo();
+            return Ok(());
+        };
+        let conn = &self.x11.conn;
+        let pos = conn.translate_coordinates(self.id, self.x11.root, 0, 0)?.reply()?;
+        let (x, y) = (i32::from(pos.dst_x) - pad, i32::from(pos.dst_y) - pad);
+        let (id, gc) = match self.halo.get() {
+            Some((id, gc)) => {
+                conn.configure_window(id, &ConfigureWindowAux::new().x(x).y(y)
+                    .width(pm.width()).height(pm.height()))?;
+                (id, gc)
+            }
+            None => {
+                let (id, gc) = (conn.generate_id()?, conn.generate_id()?);
+                conn.create_window(32, id, self.x11.root, x as i16, y as i16,
+                    pm.width().try_into()?, pm.height().try_into()?, 0, WindowClass::INPUT_OUTPUT,
+                    self.x11.argb_visual, &CreateWindowAux::new().background_pixel(0)
+                        .border_pixel(0).colormap(self.x11.cmap).override_redirect(1u32))?.check()?;
+                conn.create_gc(gc, id, &CreateGCAux::new())?;
+                self.halo.set(Some((id, gc)));
+                self.x11.set_input_shape(id, &[], false)?;
+                conn.change_property32(PropMode::REPLACE, id, AtomEnum::WM_TRANSIENT_FOR,
+                    AtomEnum::WINDOW, &[self.id])?;
+                conn.map_window(id)?;
+                (id, gc)
+            }
+        };
+        self.upload(id, gc, &pm, 32)
     }
 
     fn events(&self) -> XResult<Vec<WindowEvent>> {
@@ -480,8 +567,15 @@ impl X11Window {
                 // Iconify/withdraw is reported as UnmapNotify plus a WM_STATE or
                 // _NET_WM_STATE_HIDDEN update. Treat it as closing so the
                 // overlay's input region is restored for the sidebar.
-                Event::UnmapNotify(_) if !self.modern => {
-                    if self.is_iconified() { Close } else { continue }
+                Event::MapNotify(_) => {
+                    self.mapped.set(true);
+                    self.dirty.set(true);
+                    continue;
+                }
+                Event::UnmapNotify(_) => {
+                    self.mapped.set(false);
+                    self.hide_halo();
+                    if !self.modern && self.is_iconified() { Close } else { continue }
                 }
                 Event::PropertyNotify(event) if event.atom == self.wm_state
                     || event.atom == self.net_wm_state => {

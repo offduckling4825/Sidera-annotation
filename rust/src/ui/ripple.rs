@@ -1,6 +1,6 @@
 //! Paint-only feedback. All tiles in a frame sample the same elapsed time.
 use super::{alpha, App, Ctx, R};
-use tiny_skia::Stroke;
+use tiny_skia::{Pixmap, Stroke, Transform};
 
 const WAVE_MS: i64 = 580;
 const DELAY_MS: i64 = 180;
@@ -55,37 +55,16 @@ impl Ripple {
         }
     }
 
-    fn draw_settings_frame(&self, ctx: &mut Ctx, panel: Option<R>, radius: f32) {
-        // An overlay can expand into the desktop. A native window ends at
-        // its client edge, so send the same two crests into the window.
-        let (x, y, w, h, travel) = if let Some(r) = panel {
-            let room = r.x.min(r.y).clamp(8, REACH);
-            (r.x as f32, r.y as f32, r.w as f32, r.h as f32, room as f32)
-        } else {
-            // Use the actual buffer, including the last pixel at fractional scales.
-            let w = ctx.pm.width() as f32 / ctx.tr.sx;
-            let h = ctx.pm.height() as f32 / ctx.tr.sy;
-            let reach = (w.min(h) * 0.045).clamp(24.0, 36.0);
-            (0.0, 0.0, w, h, -reach)
-        };
-        let Some(edge) = super::rounded_path(x, y, w, h, radius) else { return };
-        // The widest outer stroke must fit in the 5 px margin in bounds().
-        let layers = if panel.is_some() {
-            [(10.0, 40.0), (6.0, 65.0), (2.8, 235.0)]
-        } else {
-            [(16.0, 28.0), (8.0, 58.0), (2.6, 118.0)]
-        };
-        let mut rim = 0.0_f32;
+    fn draw_settings_waves(&self, ctx: &mut Ctx, frame: [f32; 4], radius: f32, travel: std::ops::Range<f32>) {
+        let [x, y, w, h] = frame;
         for (t, opacity) in self.waves() {
-            rim = rim.max(opacity * (1.0 - t));
-            let d = travel * t * (1.6 - 0.6 * t);
+            let d = travel.start + (travel.end - travel.start) * t * (1.6 - 0.6 * t);
             let (width, height) = (w + 2.0 * d, h + 2.0 * d);
             if width <= 0.0 || height <= 0.0 { continue; }
             let curve = radius + d.max(0.0) * 0.7;
             let Some(wave) = super::rounded_path(x - d, y - d, width, height, curve) else { continue };
-            // Soften the inner crest as it crosses caption buttons and text.
-            let opacity = opacity * (1.0 + (d + 8.0) / 28.0).clamp(0.45, 1.0);
-            for (width, strength) in layers {
+            // Leave five pixels beyond the last crest for the widest stroke.
+            for (width, strength) in [(10.0, 40.0), (6.0, 65.0), (2.8, 235.0)] {
                 let intensity = (strength * opacity) as u8;
                 if intensity == 0 { continue; }
                 let paint = super::solid(alpha(ctx.palette.accent, intensity));
@@ -93,10 +72,34 @@ impl Ripple {
                 ctx.pm.stroke_path(&wave, &paint, &stroke, ctx.tr, None);
             }
         }
+    }
+
+    fn draw_rim(&self, ctx: &mut Ctx, frame: [f32; 4], radius: f32) {
+        let [x, y, w, h] = frame;
+        let Some(edge) = super::rounded_path(x, y, w, h, radius) else { return };
+        let rim = self.waves().map(|(t, opacity)| opacity * (1.0 - t)).fold(0.0, f32::max);
         let paint = super::solid(alpha(ctx.palette.accent, (235.0 * rim) as u8));
         let stroke = Stroke { width: 5.0, ..Default::default() };
         ctx.pm.stroke_path(&edge, &paint, &stroke, ctx.tr, None);
     }
+}
+
+/// Transparent decoration outside a native settings window. Keep the original
+/// pixel dimensions at fractional scale, including the last row and column.
+/// The returned inset is in buffer pixels, not input coordinates.
+pub(crate) fn settings_window_halo(app: &App, width: u32, height: u32, scale: f32) -> Option<(Pixmap, i32)> {
+    let ripple = &app.settings_ui.ripple;
+    if !ripple.active() || !app.preferences_visible() || app.settings_ui.fluent.maximized { return None; }
+    let pad = ((REACH + 6) as f32 * scale).round() as i32;
+    let (w, h) = (width as i32 + pad * 2, height as i32 + pad * 2);
+    if !crate::app::valid_geometry(w, h, 1.0) { return None; }
+    let mut pm = Pixmap::new(w as u32, h as u32)?;
+    let tr = Transform::from_scale(scale, scale).post_translate(pad as f32, pad as f32);
+    let mut ctx = Ctx { pm: &mut pm, tr, palette: app.palette() };
+    let frame = [0.0, 0.0, width as f32 / scale, height as f32 / scale];
+    let radius = if app.settings_ui.modern { crate::settings_panel::window::corners::RADIUS } else { 0.0 };
+    ripple.draw_settings_waves(&mut ctx, frame, radius, 0.0..REACH as f32);
+    Some((pm, pad))
 }
 
 fn expand(r: R, d: i32) -> R {
@@ -106,16 +109,22 @@ fn expand(r: R, d: i32) -> R {
 pub(super) fn draw_settings(app: &App, ctx: &mut Ctx) {
     let ripple = &app.settings_ui.ripple;
     if !ripple.active() || !app.preferences_visible() { return; }
-    if app.settings_ui.modern {
-        let radius = if app.settings_ui.fluent.maximized || cfg!(windows) { 0.0 } else {
+    if app.settings_ui.modern || app.settings_ui.window_size().is_some() {
+        let frame = [0.0, 0.0, ctx.pm.width() as f32 / ctx.tr.sx, ctx.pm.height() as f32 / ctx.tr.sy];
+        let radius = if !app.settings_ui.modern || app.settings_ui.fluent.maximized || cfg!(windows) { 0.0 } else {
             crate::settings_panel::window::corners::RADIUS
         };
-        ripple.draw_settings_frame(ctx, None, radius);
-    } else if app.settings_ui.window_size().is_some() {
-        ripple.draw_settings_frame(ctx, None, 14.0);
+        // At a screen boundary the exterior is clipped. Travel towards the
+        // edge within a narrow strip instead of sweeping across the controls.
+        if app.settings_ui.fluent.maximized || cfg!(windows) {
+            ripple.draw_settings_waves(ctx, frame, radius, -10.0..2.0);
+        }
+        ripple.draw_rim(ctx, frame, radius);
     } else {
         let r = if app.process_block_open { super::process_block_rect(app) } else { super::settings_rect(app) };
-        ripple.draw_settings_frame(ctx, Some(r), 14.0);
+        let frame = [r.x as f32, r.y as f32, r.w as f32, r.h as f32];
+        ripple.draw_settings_waves(ctx, frame, 14.0, 0.0..r.x.min(r.y).clamp(8, REACH) as f32);
+        ripple.draw_rim(ctx, frame, 14.0);
     }
 }
 
@@ -136,26 +145,25 @@ pub(super) fn draw_toolbar(app: &App, ctx: &mut Ctx, right: bool, progress: f32)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tiny_skia::{Pixmap, Transform};
 
     #[test]
     fn window_sends_two_distinct_crests_from_the_edge_and_restarts_cleanly() {
         let mut ripple = Ripple::default();
         let profile = |ripple: &Ripple| {
-            let mut pm = Pixmap::new(1024, 764).unwrap();
+            let mut pm = Pixmap::new(1120, 860).unwrap();
             let mut ctx = Ctx { pm: &mut pm, tr: Transform::identity(), palette: crate::ui_theme::DARK };
-            ripple.draw_settings_frame(&mut ctx, None, 8.0);
-            (0..48).map(|x| pm.pixel(x, 382).unwrap().alpha()).collect::<Vec<_>>()
+            ripple.draw_settings_waves(&mut ctx, [48.0, 48.0, 1024.0, 764.0], 8.0, 0.0..REACH as f32);
+            (0..48).map(|x| pm.pixel(47 - x, 430).unwrap().alpha()).collect::<Vec<_>>()
         };
         ripple.start(0);
         let start = profile(&ripple);
         assert!(start[0] > 200 && start[10..].iter().all(|&a| a == 0));
         ripple.advance(120);
         let single = profile(&ripple);
-        assert!(single[10] > 80 && single[23] == 0);
+        assert!(single[12] > 150 && single[23] == 0);
         ripple.advance(300);
         let pair = profile(&ripple);
-        assert!(pair[10] > pair[16] + 35 && pair[23] > pair[16] + 20);
+        assert!(pair[12] > pair[19] + 100 && pair[27] > pair[19] + 80);
         assert!(pair[40..].iter().all(|&a| a == 0));
         ripple.start(310);
         assert_eq!(profile(&ripple), start);
