@@ -1368,6 +1368,35 @@ fn board_preview_tracks_the_finger_and_cancels_outside() {
 }
 
 #[test]
+fn preview_cache_pages_classic_slider_and_wps_prefetch_use_the_same_limits() {
+    let (rt, mut app, _) = ui_fixture();
+    app.settings_ui.tab = settings_state::Tab::General;
+    let id = ui::SliderId::PreviewPages;
+    let slider = (0..ui::settings_layout(&app).pages).find_map(|page| {
+        app.settings_page = page;
+        ui::settings_sliders(&app).into_iter().find(|s| s.id == id)
+    }).unwrap();
+    assert_eq!((slider.min, slider.max, slider.value), (1.0, 10.0, 5.0));
+
+    // The only missing thumbnails in the largest window are ten pages away.
+    app.presentation_action = ui::PresentationAction::End;
+    app.page_picker = Some(page_picker::PagePicker::new(11, 24, page_picker::Source::Wps(7)));
+    for page in 2..=20 {
+        app.thumbs.insert((7, page), Pixmap::new(1, 1).unwrap());
+    }
+    tick_thumbnails(&rt, &mut app, None);
+    assert_eq!(app.thumb_target, None);
+    apply_slider(&mut app, id, slider.max);
+    for page in [1, 21] {
+        tick_thumbnails(&rt, &mut app, None);
+        assert_eq!(app.thumb_target.take(), Some((7, page)));
+        app.thumbs.insert((7, page), Pixmap::new(1, 1).unwrap());
+    }
+    tick_thumbnails(&rt, &mut app, None);
+    assert_eq!(app.thumb_target, None);
+}
+
+#[test]
 fn wps_preview_keeps_press_feedback_when_the_thumbnail_arrives() {
     let (rt, mut app, mut ip) = ui_fixture();
     app.theme.preference = ui_theme::Preference::Dark;

@@ -139,9 +139,10 @@ pub fn sliders(app:&App)->Vec<SliderDef> {
         }
         Tab::General=>{
             let preview_index=7+usize::from(both_backends(app));
+            let preview=value_input::spec(app,Target::Setting(SliderId::PreviewPages));
             vec![(SliderId::StartupDelay,1,5.0,20.0,app.startup_delay as f32,1.0,false),
                 (SliderId::AutoExpand,2,1.0,20.0,app.sidebar_expand_minutes as f32,1.0,false),
-                (SliderId::PreviewPages,preview_index,1.0,5.0,app.preview_cache_pages as f32,1.0,false)]
+                (SliderId::PreviewPages,preview_index,preview.min,preview.max,preview.value,1.0,false)]
         },
         _=>Vec::new(),
     };
@@ -344,7 +345,7 @@ fn draw_content(app:&App,fonts:&Fonts,ctx:&mut Ctx,icon:Option<&Pixmap>) {
                 SliderId::PenTapPointer=>"鼠标或触控笔移出此范围，保留整笔".into(),
                 SliderId::AutoExpand=>"收起后等待 1–20 分钟，默认 2 分钟".into(),
                 SliderId::Position=>"0% 靠顶，100% 靠底。拖动侧栏不改变此值".into(),
-                SliderId::PreviewPages=>"当前页前后各保留 1–5 页，默认 3 页".into(),
+                SliderId::PreviewPages=>format!("前后各保留 {}–{} 页，默认 {} 页",spec.min,spec.max,s.id.default_value()),
                 _=>format!("{}–{} {}",spec.min,spec.max,spec.unit),
             };
             let r=s.row;

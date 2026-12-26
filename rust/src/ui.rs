@@ -134,7 +134,7 @@ impl SliderId {
             Self::PenTapTime => crate::app::PenTapSettings::default().max_ms as f32,
             Self::PenTapFinger => crate::app::PenTapSettings::default().finger_px as f32,
             Self::PenTapPointer => crate::app::PenTapSettings::default().pointer_px as f32,
-            Self::PreviewPages => 3.0,
+            Self::PreviewPages => crate::app::DEFAULT_PREVIEW_CACHE_PAGES as f32,
         }
     }
 }

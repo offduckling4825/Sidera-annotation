@@ -10,7 +10,7 @@ pub enum Hit { Field }
 
 pub struct Spec { pub title: &'static str, pub min: f32, pub max: f32, pub digits: usize, pub unit: &'static str, pub value: f32 }
 pub fn spec(app: &App, target: Target) -> Spec {
-    use crate::app::PenTapSettings;
+    use crate::app::{PenTapSettings, MIN_PREVIEW_CACHE_PAGES, MAX_PREVIEW_CACHE_PAGES};
     use Target::*;
     let (title,min,max,digits,unit,value)=match target {
         Guide(field) => {
@@ -29,7 +29,8 @@ pub fn spec(app: &App, target: Target) -> Spec {
         Setting(SliderId::PenTapTime)=>("轻点时长上限",PenTapSettings::MIN_MS as f32,PenTapSettings::MAX_MS as f32,0,"ms",app.pen_tap.max_ms as f32),
         Setting(SliderId::PenTapFinger)=>("手指移动容差",0.0,PenTapSettings::MAX_PX as f32,0,"px",app.pen_tap.finger_px as f32),
         Setting(SliderId::PenTapPointer)=>("鼠标与笔移动容差",0.0,PenTapSettings::MAX_PX as f32,0,"px",app.pen_tap.pointer_px as f32),
-        Setting(SliderId::PreviewPages)=>("前后页数",1.0,5.0,0,"页",app.preview_cache_pages as f32),
+        Setting(SliderId::PreviewPages)=>("前后页数",MIN_PREVIEW_CACHE_PAGES as f32,
+            MAX_PREVIEW_CACHE_PAGES as f32,0,"页",app.preview_cache_pages as f32),
         Page=>("跳转页码",1.0,app.page_picker.as_ref().map_or(1,|p|p.total) as f32,0,"页",app.page_picker.as_ref().map_or(1,|p|p.selected()) as f32),
         Hue=>("色相 H",0.0,360.0,1,"°",app.settings_ui.picker.as_ref().map_or(0.0,|p|p.hue*360.0)),
         Saturation=>("饱和度 S",0.0,100.0,1,"%",app.settings_ui.picker.as_ref().map_or(0.0,|p|p.saturation*100.0)),

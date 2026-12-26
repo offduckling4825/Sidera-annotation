@@ -47,6 +47,10 @@ pub const DEFAULT_STARTUP_DELAY: u32 = 10;
 pub const DEFAULT_SIDEBAR_EXPAND_MINUTES: u32 = 2;
 pub const MIN_STARTUP_DELAY: u32 = 5;
 pub const MAX_STARTUP_DELAY: u32 = 20;
+// Number of neighbouring pages on each side, excluding the selected page.
+pub const MIN_PREVIEW_CACHE_PAGES: i32 = 1;
+pub const DEFAULT_PREVIEW_CACHE_PAGES: i32 = 5;
+pub const MAX_PREVIEW_CACHE_PAGES: i32 = 10;
 pub const MAX_UNDO: usize = 12;
 /// 撤回瓦片边长（像素）；内存与笔迹覆盖面积成正比，而非整张画布
 pub const UNDO_TILE: i32 = 128;
@@ -490,7 +494,7 @@ impl App {
             gpu_board: std::cell::Cell::new(false),
             render_info: std::cell::RefCell::new("CPU（tiny-skia）".into()),
             preview_cache_enabled: true,
-            preview_cache_pages: 3,
+            preview_cache_pages: DEFAULT_PREVIEW_CACHE_PAGES,
             screenshot_feedback: Default::default(),
             presentation_fade: Default::default(),
             toolbar_ripple: Default::default(),
@@ -1162,14 +1166,20 @@ impl App {
         self.update_preview_cache_window();
     }
 
-    /// Apply the experimental preview window to both page caches. Called after
-    /// every page load and when the setting changes.
+    /// Both ink caches and the WPS thumbnail picker use the same radius.
+    pub(crate) fn preview_cache_radius(&self) -> i32 {
+        if self.preview_cache_enabled {
+            self.preview_cache_pages.clamp(MIN_PREVIEW_CACHE_PAGES, MAX_PREVIEW_CACHE_PAGES)
+        } else {
+            0
+        }
+    }
+
     pub(crate) fn update_preview_cache_window(&mut self) {
         let centre = self.current_slide;
-        let radius = self.preview_cache_pages.clamp(1, 5);
-        let enabled = self.preview_cache_enabled;
+        let radius = self.preview_cache_radius();
         for cache in [&mut self.slide_cache, &mut self.whiteboard_cache] {
-            if enabled { cache.set_window(centre, radius); } else { cache.clear_window(); }
+            if radius > 0 { cache.set_window(centre, radius); } else { cache.clear_window(); }
         }
     }
 
@@ -1516,7 +1526,9 @@ fn parse_settings(app: &mut App, content: &str) {
                 }
             }
             "previewCachePages" => {
-                if let Ok(n) = v.parse::<i32>() { app.preview_cache_pages = n.clamp(1, 5); }
+                if let Ok(n) = v.parse::<i32>() {
+                    app.preview_cache_pages = n.clamp(MIN_PREVIEW_CACHE_PAGES, MAX_PREVIEW_CACHE_PAGES);
+                }
             }
             "whiteboardDots" | "whiteboardDotSize" => {}
             "processBlock" => app.process_block_enabled = v == "1",
@@ -1594,7 +1606,7 @@ fn serialize_settings(app: &App) -> String {
         u8::from(app.render_compat),
         app.render_backend.key(),
         u8::from(app.preview_cache_enabled),
-        app.preview_cache_pages.clamp(1, 5),
+        app.preview_cache_pages.clamp(MIN_PREVIEW_CACHE_PAGES, MAX_PREVIEW_CACHE_PAGES),
         if app.process_block_enabled { 1 } else { 0 },
         u8::from(app.classroom_timer_enabled),
         app.cur_eraser,
@@ -2033,15 +2045,33 @@ mod theme_tests {
         let make = || App::new(Pixmap::new(120, 100).unwrap(), 120, 100);
         let mut app = make();
         assert!(app.preview_cache_enabled);
+        assert_eq!(app.preview_cache_radius(), 5);
 
         // v3 wrote the old experimental default; ignore its "off" value once.
-        parse_settings(&mut app, "configVersion=3\npreviewCacheEnabled=0\n");
+        parse_settings(&mut app, "configVersion=3\npreviewCacheEnabled=0\npreviewCachePages=3\n");
         assert!(app.preview_cache_enabled);
+        assert_eq!(app.preview_cache_radius(), 3);
 
         // A v4 config still lets the user turn it off explicitly.
         let mut current = make();
         parse_settings(&mut current, "configVersion=4\npreviewCacheEnabled=0\n");
         assert!(!current.preview_cache_enabled);
+        assert_eq!(current.preview_cache_radius(), 0);
+    }
+
+    #[test]
+    fn preview_cache_pages_round_trip_even_while_disabled() {
+        let make = || App::new(Pixmap::new(120, 100).unwrap(), 120, 100);
+        for (saved, expected) in [(0, 1), (1, 1), (6, 6), (10, 10), (11, 10)] {
+            let mut app = make();
+            parse_settings(&mut app, &format!("configVersion=4\npreviewCacheEnabled=0\npreviewCachePages={saved}\n"));
+            assert_eq!(app.preview_cache_pages, expected);
+            let mut loaded = make();
+            parse_settings(&mut loaded, &serialize_settings(&app));
+            assert_eq!(loaded.preview_cache_radius(), 0);
+            loaded.preview_cache_enabled = true;
+            assert_eq!(loaded.preview_cache_radius(), expected);
+        }
     }
 
     #[test]
