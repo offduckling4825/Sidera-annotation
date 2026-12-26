@@ -5,7 +5,7 @@ Release:        Electro.stable.2
 Summary:        Linux 屏幕批注与教学演示工具（Rust，X11/Wayland，WPS 联动）
 
 License:        GPL-3.0-only
-URL:            https://github.com/offduckling4825/Sidera--screen-annotate-for-linux
+URL:            https://github.com/offduckling4825/Sidera-annotation
 Source0:        sidera-files.tar.gz
 
 # 只重新打包已编译好的二进制，不做任何编译/调试符号处理
