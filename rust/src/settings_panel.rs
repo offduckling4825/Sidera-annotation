@@ -330,7 +330,7 @@ fn draw_content(app:&App,fonts:&Fonts,ctx:&mut Ctx,icon:Option<&Pixmap>) {
                 (Tab::About,0)=>{draw_icon(ctx,icon,r.x+14,r.y+(r.h-32)/2,32.0);card(ctx,fonts,R {x:r.x+44,w:r.w-44,..r},"Sidera · 星罗",crate::app::VERSION,0);},
                 (Tab::About,1)=>contributors(ctx,fonts,r),
                 (Tab::About,2)=>card(ctx,fonts,r,"GNU GPL v3  ↗","Copyright © 2026 Carl_Jin · 本软件不提供担保",0),
-                (Tab::About,3)=>card(ctx,fonts,r,"GitHub 仓库  ↗","offduckling4825 / Sidera--screen-annotate-for-linux",0),
+                (Tab::About,3)=>card(ctx,fonts,r,"GitHub 仓库  ↗",state::repository_slug(),0),
                 _=>{},
             }
         }

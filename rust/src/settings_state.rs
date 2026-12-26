@@ -5,8 +5,13 @@ use std::rc::Rc;
 
 type InspectorCache = RefCell<Option<((u64, i32), Rc<Vec<String>>)>>;
 
-pub const REPOSITORY: &str = "https://github.com/offduckling4825/Sidera--screen-annotate-for-linux";
+pub const REPOSITORY: &str = "https://github.com/offduckling4825/Sidera-annotation";
 pub const LICENSE_URL: &str = "https://www.gnu.org/licenses/gpl-3.0.html";
+
+/// Both About views display the same repository they open.
+pub(crate) fn repository_slug() -> &'static str {
+    REPOSITORY.strip_prefix("https://github.com/").unwrap_or(REPOSITORY)
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab { #[default] Appearance, Addins, General, Experimental, Developer, About }

@@ -1,6 +1,6 @@
 [Unit]
 Description=Sidera process suspend helper
-Documentation=https://github.com/offduckling4825/Sidera--screen-annotate-for-linux
+Documentation=https://github.com/offduckling4825/Sidera-annotation
 After=default.target
 
 [Service]
