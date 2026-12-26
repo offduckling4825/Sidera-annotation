@@ -82,12 +82,22 @@ function bridgeHash(text) {
     }
     return (hash >>> 0) % 2147483646 + 1
 }
-function bridgeDocumentId(context) {
+function bridgeDocumentId(context, state) {
     try {
         var app = bridgeApplication()
         var deck = context ? context.presentation : app && app.ActivePresentation
         var name = deck && String(deck.FullName || deck.Name || '')
         if (!name) return -1
+        // Reuse the value already read for the fingerprint. Never send a
+        // directory, a cloud URL or the editor's active document name.
+        if (context && state) {
+            var leaf = name
+            if (/^[a-z]+:\/\//i.test(leaf)) {
+                leaf = leaf.split(/[?#]/)[0].split('/').pop()
+                try { leaf = decodeURIComponent(leaf) } catch (e) {}
+            }
+            state.file = leaf.split(/[\\/]/).pop()
+        }
         return bridgeHash(name + '\n' + (context ? 'show' : 'edit'))
     } catch (e) { return -1 }
 }
@@ -147,7 +157,7 @@ function bridgeState(allowEnd) {
     var st = { pos: -1, click: -1, ready: 0, page: -1, total: -1, jump: 0, deck: -1, doc: -1 }
     try {
         var context = bridgeShowContext()
-        st.doc = bridgeDocumentId(context)
+        st.doc = bridgeDocumentId(context, st)
         var v = context ? context.window.View : null
         if (v) {
             try {
@@ -257,6 +267,13 @@ function bridgeStateMessage(name, st, toolbar) {
     if (st.page > 0 || st.total > 0) message += ' page=' + st.page + ' total=' + st.total
     if (st.jump === 1 && st.deck > 0) message += ' jump=1 deck=' + st.deck
     if (st.doc > 0) message += ' doc=' + st.doc
+    if (st.pos > 0 && st.file && name !== 'SlideShowEnd') {
+        // A malformed UTF-16 name must not prevent the page event.
+        try {
+            var encoded = encodeURIComponent(st.file)
+            if (encoded.length <= 3072) message += ' file=' + encoded
+        } catch (e) {}
+    }
     if (toolbar) message += ' nav=toolbar'
     // Identify this add-in instance so multiple WPS windows can be told apart.
     message += ' sid=' + encodeURIComponent(bridgeStream().id)

@@ -25,6 +25,7 @@ pub mod page_picker;
 pub mod paint;
 pub mod persistence;
 pub mod process_block;
+mod screenshot;
 pub mod selection;
 pub mod splash_paint;
 pub mod text;
@@ -1130,11 +1131,14 @@ pub fn exit_presentation(rt: &Rt, app: &mut App, wps: Option<&WpsBridge>) {
     }
 }
 
-pub fn do_screenshot(rt: &Rt, app: &App) {
-    if rt.backend.request_screenshot() { return; }
+fn do_screenshot(rt: &Rt, app: &App, wps: Option<&WpsBridge>) {
+    // Snapshot the context before the user can turn a page or leave the board
+    // while the compositor is still processing the screenshot.
+    let target = screenshot::Target::at_click(rt, app, wps);
+    if rt.backend.request_screenshot(target.folder, &target.stem) { return; }
     match rt.backend.screenshot() {
         Some((rgba, w, h)) => {
-            if save_and_clipboard(rgba, w, h) {
+            if image::RgbaImage::from_raw(w, h, rgba).is_some_and(|img| target.save_and_clipboard(img)) {
                 app.screenshot_feedback.saved.store(true, std::sync::atomic::Ordering::Relaxed);
             }
         }
@@ -1143,30 +1147,10 @@ pub fn do_screenshot(rt: &Rt, app: &App) {
             {
                 // Wayland（无 screencopy）走 xdg-desktop-portal，异步进行
                 log::info!("[INFO] 已提交门户截图任务");
-                portal::screenshot_nonblocking(app.screenshot_feedback.saved.clone());
+                portal::screenshot_nonblocking(target, app.screenshot_feedback.saved.clone());
             }
         }
     }
-}
-
-/// 保存 PNG 并复制到剪贴板
-pub fn save_and_clipboard(rgba: Vec<u8>, w: u32, h: u32) -> bool {
-    let Some(img) = image::RgbaImage::from_raw(w, h, rgba) else {
-        return false;
-    };
-    let dir = dirs::picture_dir()
-        .or_else(dirs::home_dir)
-        .unwrap_or_else(std::env::temp_dir);
-    let _ = std::fs::create_dir_all(&dir);
-    let fn_ = dir.join(format!("sidera_{}.png", now_ms()));
-    let saved = img.save(&fn_).is_ok();
-    if saved {
-        log::info!("[INFO] 截图已保存: {}", fn_.display());
-    } else {
-        log::warn!("[WARN] 截图保存失败: {}", fn_.display());
-    }
-    clipboard::copy_image(img.into_raw(), w, h);
-    saved
 }
 
 pub fn collect_system_info(rt: &Rt, app: &App) -> String {
@@ -2397,7 +2381,7 @@ pub fn handle_btn(rt: &Rt, app: &mut App, wps: Option<&WpsBridge>, k: Btn, right
             apply_input_shape(rt, app);
             rt.redraw_full(app);
         }
-        Btn::Screenshot => do_screenshot(rt, app),
+        Btn::Screenshot => do_screenshot(rt, app, wps),
         Btn::ClassroomTimer => toggle_timer_panel(rt, app, right),
     }
     let _ = right;

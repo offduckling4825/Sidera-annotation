@@ -705,6 +705,39 @@ fn eraser_accent_matches_touch_inside_the_ring_and_clears_on_lift() {
 }
 
 #[test]
+fn screenshot_classification_is_fixed_at_click_and_board_takes_priority() {
+    let (rt, mut app, _) = fixture_with_foreground(true, Some(true));
+    let backend = rt.backend.as_any().downcast_ref::<TestBackend>().unwrap();
+    let bridge = WpsBridge::from_listener(std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap());
+    app.wps_debug = true;
+    backend.fullscreen.set(true);
+    let capture = |app: &App| screenshot::Target::at_click(&rt, app, Some(&bridge));
+    assert_eq!(capture(&app).folder, "PPT放映时截图");
+    {
+        let mut s = bridge.shared.lock().unwrap();
+        s.connected = true;
+        s.last_seen = now_ms();
+        s.page_index = 12;
+        s.real_pos = -1;
+    }
+    assert_eq!(capture(&app).folder, "其他截图", "full-screen editor");
+    bridge.shared.lock().unwrap().real_pos = 2;
+    backend.foreground.set(Some(false));
+    assert_eq!(capture(&app).folder, "其他截图", "background show");
+    backend.foreground.set(None);
+    let showing = capture(&app);
+    app.whiteboard = true;
+    app.current_slide = 3;
+    let board = capture(&app);
+    app.current_slide = 4;
+    assert_eq!(board.folder, "白板下截图");
+    assert!(board.stem.ends_with("_白板第3页"));
+    assert!(capture(&app).stem.ends_with("_白板第4页"));
+    assert_eq!(showing.folder, "PPT放映时截图");
+    assert!(showing.stem.ends_with("_PPT第12页"));
+}
+
+#[test]
 fn toolbar_fade_only_runs_during_a_foreground_presentation() {
     let (rt, mut app, _) = fixture_with_foreground(true, Some(true));
     let backend = rt.backend.as_any().downcast_ref::<TestBackend>().unwrap();

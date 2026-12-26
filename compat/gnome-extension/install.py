@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 
 UUID = "sidera-native@sidera.local"
-FILES = ("extension.js", "bridge.js", "chrome.js", "keyboard.js", "presentation.js", "metadata.json")
+FILES = ("extension.js", "bridge.js", "chrome.js", "keyboard.js", "presentation.js", "screenshot.js", "metadata.json")
 
 
 def command(*args, check=True):
