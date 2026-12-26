@@ -1492,7 +1492,8 @@ fn apply_slider(app: &mut App, id: ui::SliderId, v: f32) {
             app.pen_tap.pointer_px = (v.round() as i32).clamp(0, app::PenTapSettings::MAX_PX);
         }
         ui::SliderId::PreviewPages => {
-            app.preview_cache_pages = v.round().clamp(1.0, 5.0) as i32;
+            app.preview_cache_pages = (v.round() as i32)
+                .clamp(app::MIN_PREVIEW_CACHE_PAGES, app::MAX_PREVIEW_CACHE_PAGES);
             app.update_preview_cache_window();
         }
     }
@@ -3264,7 +3265,7 @@ fn tick_thumbnails(rt: &Rt, app: &mut App, wps: Option<&WpsBridge>) {
     if picker.dragging() { return; }
     // With the page cache on, prefetch the neighbouring thumbnails while the
     // picker is open; otherwise only the selected page.
-    let radius = if app.preview_cache_enabled { app.preview_cache_pages.clamp(1, 5) } else { 0 };
+    let radius = app.preview_cache_radius();
     let mut wanted: Vec<i32> = (page - radius..=page + radius)
         .filter(|p| *p >= 1 && *p <= picker.total)
         .filter(|p| !app.thumbs.contains_key(&(epoch, *p)))
