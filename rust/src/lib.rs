@@ -2172,7 +2172,6 @@ fn activate_press(
                 PopupHit::EraserSize(i) => {
                     if app.cur_eraser != i {
                         app.cur_eraser = i;
-                        app::save_settings(app);
                         for right in [false, true] {
                             rt.redraw_control(app, ui::Control::Sidebar(Btn::Eraser, right));
                         }

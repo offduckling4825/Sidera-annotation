@@ -76,7 +76,7 @@ pub const COLORS: [(u8, u8, u8); 10] = [
 ];
 pub const PEN_SIZES: [i32; 4] = [2, 3, 5, 10];
 pub const ERASER_SIZES: [i32; 4] = [20, 30, 60, 80];
-/// 首次启动默认画笔 5px、橡皮 60px（数组索引 2）。
+/// 每次启动默认画笔 5px、橡皮 60px（数组索引 2）。
 pub const DEFAULT_PEN_INDEX: usize = 2;
 pub const DEFAULT_ERASER_INDEX: usize = 2;
 
@@ -1460,9 +1460,6 @@ fn load_main_settings(app: &mut App) {
 }
 
 fn parse_settings(app: &mut App, content: &str) {
-    // Earlier builds stored the three eraser widths [30,60,80] by index. This
-    // build prepends a 20px tier, so legacy files must shift their index once.
-    let legacy_eraser_index = !content.lines().any(|line| line.trim().starts_with("configVersion="));
     let config_version = content.lines().find_map(|line| {
         line.trim().strip_prefix("configVersion=")?.trim().parse::<u32>().ok()
     }).unwrap_or(0);
@@ -1536,14 +1533,8 @@ fn parse_settings(app: &mut App, content: &str) {
                 app.classroom_timer_enabled = v == "1";
                 if !app.classroom_timer_enabled { app.classroom_timer.disable(); }
             }
-            // Pen choices last only for this session; ignore values saved by older versions.
-            "penColor" | "penSize" => {}
-            "eraserSize" => {
-                if let Ok(n) = v.parse::<usize>() {
-                    let n = if legacy_eraser_index { n.saturating_add(1) } else { n };
-                    app.cur_eraser = n.min(ERASER_SIZES.len() - 1);
-                }
-            }
+            // Pen and eraser choices last only for this session, even with an older config.
+            "penColor" | "penSize" | "eraserSize" => {}
             "largeTouchThreshold" => {
                 if let Ok(n) = v.parse::<i32>() {
                     app.large_touch_threshold = n.clamp(20, 260) as f64;
@@ -1592,7 +1583,7 @@ pub fn save_settings(app: &App) {
 
 fn serialize_settings(app: &App) -> String {
     format!(
-        "configVersion=4\nwpsDebug={}\nwpsTestMode={}\nstartupDelay={}\nsidebarExpandMinutes={}\nsidebarStartupPosition={}\nsbScale={:.2}\nsidebarAlpha={}\nfadeToolbarDuringShow={}\ntoolbarIconsOnly={}\nrenderCompat={}\nrenderBackend={}\npreviewCacheEnabled={}\npreviewCachePages={}\nprocessBlock={}\nclassroomTimer={}\neraserSize={}\nlargeTouchThreshold={}\nlargeEraseScale10={}\n\
+        "configVersion=4\nwpsDebug={}\nwpsTestMode={}\nstartupDelay={}\nsidebarExpandMinutes={}\nsidebarStartupPosition={}\nsbScale={:.2}\nsidebarAlpha={}\nfadeToolbarDuringShow={}\ntoolbarIconsOnly={}\nrenderCompat={}\nrenderBackend={}\npreviewCacheEnabled={}\npreviewCachePages={}\nprocessBlock={}\nclassroomTimer={}\nlargeTouchThreshold={}\nlargeEraseScale10={}\n\
          penTapEnabled={}\npenTapMaxMs={}\npenTapFingerPx={}\npenTapPointerPx={}\ntheme={}\nthemeAccent={}\n",
         1,
         1,
@@ -1609,7 +1600,6 @@ fn serialize_settings(app: &App) -> String {
         app.preview_cache_pages.clamp(MIN_PREVIEW_CACHE_PAGES, MAX_PREVIEW_CACHE_PAGES),
         if app.process_block_enabled { 1 } else { 0 },
         u8::from(app.classroom_timer_enabled),
-        app.cur_eraser,
         app.large_touch_threshold as i32,
         app.large_erase_scale10,
         u8::from(app.pen_tap.enabled),
@@ -2193,26 +2183,32 @@ mod theme_tests {
     }
 
     #[test]
-    fn pen_choices_are_session_only_and_eraser_choice_roundtrips() {
+    fn pen_and_eraser_choices_last_only_for_the_current_session() {
         let mut source = App::new(Pixmap::new(10, 10).unwrap(), 10, 10);
         source.cur_color = 5;
-        source.cur_pen = 2;
+        source.cur_pen = 0;
         source.cur_eraser = 0;
+        source.set_tool_mode(1);
+        source.set_tool_mode(2);
+        assert_eq!(source.eraser_width(), 20);
         let mut loaded = App::new(Pixmap::new(10, 10).unwrap(), 10, 10);
         let saved = serialize_settings(&source);
-        assert!(!saved.contains("penColor=") && !saved.contains("penSize="));
+        assert!(!saved.contains("penColor=") && !saved.contains("penSize=") && !saved.contains("eraserSize="));
         parse_settings(&mut loaded, &saved);
         assert_eq!(loaded.cur_color, 0);
-        assert_eq!(loaded.cur_pen, 2);
-        assert_eq!(loaded.cur_eraser, 0);
-        parse_settings(&mut loaded, "penColor=5\npenSize=2\n");
-        assert_eq!(loaded.cur_color, 0);
-        assert_eq!(loaded.cur_pen, 2);
-        // Legacy indexes referred to [30,60,80]; they shift by one for the 20px tier.
-        for (legacy, expected) in [("0", 1), ("1", 2), ("2", 3)] {
+        assert_eq!(loaded.pen_width(), 5);
+        assert_eq!(loaded.eraser_width(), 60);
+    }
+
+    #[test]
+    fn old_tool_sizes_do_not_override_startup_defaults() {
+        for config in ["eraserSize=0\n", "configVersion=4\neraserSize=3\n"] {
             let mut app = App::new(Pixmap::new(10, 10).unwrap(), 10, 10);
-            parse_settings(&mut app, &format!("eraserSize={legacy}\n"));
-            assert_eq!(app.cur_eraser, expected, "legacy eraserSize={legacy}");
+            parse_settings(&mut app, &format!("{config}penColor=5\npenSize=0\nlargeTouchThreshold=98\n"));
+            assert_eq!(app.cur_color, 0);
+            assert_eq!(app.pen_width(), 5);
+            assert_eq!((app.cur_eraser, app.eraser_width()), (2, 60));
+            assert_eq!(app.large_touch_threshold, 98.0);
         }
     }
 
