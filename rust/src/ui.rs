@@ -92,6 +92,8 @@ pub enum SetHit {
     RenderBackend,
     FadeToolbarDuringShow,
     ToolbarIconsOnly,
+    X11ReduceWait,
+    X11SkipToolbarRedraw,
     PreviewCache,
     PenTapEnabled,
     WpsRemove,
@@ -710,6 +712,19 @@ pub fn sidebar_animating(app: &App) -> bool {
 pub fn sidebar_input_rect(app: &App, right: bool) -> R {
     if sidebar_animating(app) { sidebar_transition_rect(app, right) }
     else { sidebar_rect(app, right) }
+}
+
+fn overlaps(a: R, b: R) -> bool {
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+}
+
+fn sidebar_needs_paint(app: &App, right: bool, dirty: R) -> bool {
+    // Animated housings and ripples can extend past the resting paint bounds.
+    if !app.x11_writing.skip_toolbar_redraw || !app.x11_stroke_active()
+        || app.settings_open || sidebar_animating(app) || app.toolbar_ripple.active() {
+        return true;
+    }
+    overlaps(dirty, sidebar_rect(app, right).with_paint_margin())
 }
 
 /// Only contacts owned by the canvas can cover a rail. Keep its layout intact
@@ -1679,7 +1694,8 @@ fn render_region_inner(
         let sidebar_progress = if app.previewing_sidebars() { 0.0 } else { app.sidebar_retract() };
         let opacity = if app.toolbar_can_fade() { app.presentation_fade.opacity() } else { 1.0 };
         for right in [false, true] {
-            if sidebar_hidden_by_stroke(app, right) { continue; }
+            let dirty = R { x, y, w: x2 - x, h: y2 - y };
+            if !sidebar_needs_paint(app, right, dirty) || sidebar_hidden_by_stroke(app, right) { continue; }
             ripple::draw_toolbar(app, &mut ctx, right, sidebar_progress);
             if opacity < 1.0 {
                 draw_with_opacity(app, &mut ctx, sidebar_input_rect(app, right), opacity,
@@ -2826,6 +2842,47 @@ mod tests {
     }
 
     #[test]
+    fn x11_toolbar_culling_keeps_edges_and_does_not_change_rendered_pixels() {
+        let fonts = Fonts::load();
+        let mut app = App::new(Pixmap::new(960, 720).unwrap(), 960, 720);
+        app.mode = 1;
+        app.is_drawing = true;
+        app.last_pt = (480, 360);
+        app.x11_writing.skip_toolbar_redraw = true;
+        let middle = R { x: 450, y: 330, w: 60, h: 60 };
+        assert!(sidebar_needs_paint(&app, false, middle)); // Native session.
+        app.x11_session = true;
+        for right in [false, true] {
+            let rail = sidebar_rect(&app, right);
+            assert!(!sidebar_needs_paint(&app, right, middle));
+            assert!(sidebar_needs_paint(&app, right, rail));
+            assert!(!sidebar_needs_paint(&app, !right, rail));
+            let rim = R { x: if right { rail.x - 1 } else { rail.x + rail.w }, w: 1, ..rail };
+            assert!(sidebar_needs_paint(&app, right, rim));
+        }
+        app.is_drawing = false;
+        assert!(sidebar_needs_paint(&app, false, middle));
+        app.t_prev_pos.insert(1, app.last_pt);
+        assert!(!sidebar_needs_paint(&app, false, middle));
+        app.x11_writing.reduce_wait = true;
+        let render = |a: &App, r: R| render_region(a, &fonts, None, r.x, r.y, r.w, r.h).unwrap();
+        for scale in [1.0, 1.25] {
+            app.set_scale(scale);
+            app.t_prev_pos.insert(1, app.last_pt);
+            crate::paint::stroke_tapered(&mut app, (455, 350), (484, 363), 4, 6);
+            for dirty in [middle, sidebar_rect(&app, false), sidebar_rect(&app, true)] {
+                app.x11_writing.skip_toolbar_redraw = false;
+                assert!(sidebar_needs_paint(&app, false, dirty));
+                let original = render(&app, dirty);
+                app.x11_writing.skip_toolbar_redraw = true;
+                assert!(original.data() == render(&app, dirty).data());
+            }
+        }
+        app.toolbar_ripple.start(0);
+        assert!(sidebar_needs_paint(&app, false, middle));
+    }
+
+    #[test]
     fn small_settings_reach_every_control_without_overlap_or_offscreen_targets() {
         for (w, h) in [(320, 240), (360, 640), (480, 270), (640, 360), (704, 424), (980, 512),
             (1024, 600), (1280, 720), (1920, 1080)] {
@@ -2861,6 +2918,7 @@ mod tests {
                 }
                 }
                 for expected in [SetHit::Autostart, SetHit::GpuRender, SetHit::ToolbarIconsOnly, SetHit::FadeToolbarDuringShow,
+                    #[cfg(unix)] SetHit::X11ReduceWait, #[cfg(unix)] SetHit::X11SkipToolbarRedraw,
                     SetHit::WpsRemove, SetHit::WpsRegister, SetHit::ProcessBlock, SetHit::PreviewCache, SetHit::ThemeAccent, SetHit::PenTapEnabled,
                     SetHit::Logs, SetHit::SysInfo, SetHit::License, SetHit::Repository, SetHit::Quit, SetHit::Done] {
                     assert!(reached.contains(&expected), "unreachable {expected:?} at {w}x{h}");
@@ -3066,10 +3124,6 @@ mod whiteboard_guide_tests {
         }
         assert!(control_rect(&app, Control::Whiteboard(WhiteboardControl::Done)).is_some());
         assert!(control_rect(&app, Control::Whiteboard(WhiteboardControl::Delete)).is_some());
-    }
-
-    fn overlaps(a: R, b: R) -> bool {
-        a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
     }
 
     #[test]

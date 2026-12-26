@@ -292,6 +292,7 @@ struct Controls {
     recent_colors: Vec<u32>,
     threshold: f64, erase_scale: i32,
     pen_tap: app::PenTapSettings,
+    x11_writing: app::X11Writing,
     theme: crate::ui_theme::Theme,
 }
 impl Controls {
@@ -306,6 +307,7 @@ impl Controls {
             wps: app.wps_debug, wps_test: app.wps_test_mode, alpha: app.sidebar_alpha, scale: app.sb_scale,
             fade_toolbar_during_show: app.fade_toolbar_during_show,
             toolbar_icons_only: app.toolbar_icons_only,
+            x11_writing: app.x11_writing,
             linked_show: app.wps_debug && app.wps_connected && app.wps_real_pos > 0,
             sidebar_expand_minutes: app.sidebar_expand_minutes,
             sidebar_startup_position: app.sidebar_startup_position,
@@ -360,6 +362,7 @@ impl Controls {
             a.align_sidebar();
         }
         a.toolbar_icons_only = self.toolbar_icons_only;
+        a.x11_writing = self.x11_writing;
         if a.fade_toolbar_during_show != self.fade_toolbar_during_show {
             a.fade_toolbar_during_show = self.fade_toolbar_during_show;
             a.presentation_fade.reset();

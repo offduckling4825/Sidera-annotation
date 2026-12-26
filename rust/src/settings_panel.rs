@@ -40,10 +40,15 @@ fn quit_rect(app:&App)->R {
 }
 fn both_backends(app:&App)->bool { app.render_backends.get() == 3 }
 
+const EXPERIMENTS: &[SetHit] = &[
+    #[cfg(unix)] SetHit::X11ReduceWait,
+    #[cfg(unix)] SetHit::X11SkipToolbarRedraw,
+];
+
 fn count(app:&App)->usize {match app.settings_ui.tab {
     Tab::Appearance=>7,Tab::General=>9+usize::from(both_backends(app)),Tab::Addins=>3,Tab::About=>5,
     Tab::Developer=>if app.pen_tap.enabled {6} else {3},
-    Tab::Experimental=>0,
+    Tab::Experimental=>EXPERIMENTS.len(),
 }}
 fn addins_notice_rect(app:&App)->Option<R> {
     if app.settings_ui.tab!=Tab::Addins {return None;}
@@ -93,7 +98,9 @@ pub fn controls(app:&App)->Vec<(SetHit,R)> {
             if let Some(r)=row(app,5){out.push((SetHit::FadeToolbarDuringShow,r));}
             if let Some(r)=row(app,6){out.push((SetHit::ToolbarIconsOnly,r));}
         }
-        Tab::Experimental=>{}
+        Tab::Experimental=>for (i,&hit) in EXPERIMENTS.iter().enumerate() {
+            if let Some(r)=row(app,i){out.push((hit,r));}
+        },
         Tab::Developer=>if let Some(r)=row(app,2){out.push((SetHit::PenTapEnabled,r));},
         Tab::General=>{
             let extra=usize::from(both_backends(app));
@@ -360,6 +367,18 @@ fn draw_content(app:&App,fonts:&Fonts,ctx:&mut Ctx,icon:Option<&Pixmap>) {
         for (hit,r) in controls(app) {match hit {
             SetHit::ProcessBlock=>card(ctx,fonts,r,"进程屏蔽  ›","选择需要暂停的进程",0),
             SetHit::PreviewCache=>page_cache_row(ctx,fonts,app,r),
+            SetHit::X11ReduceWait=>{
+                let detail=if !wide {"兼容模式下加快跟笔"}
+                    else {"兼容模式下，缩短连续书写时读取笔尖位置的间隔"};
+                card(ctx,fonts,r,"优先响应书写",detail,62);
+                toggle(ctx,app,r,ui::Control::Setting(hit),app.x11_writing.reduce_wait);
+            }
+            SetHit::X11SkipToolbarRedraw=>{
+                let detail=if !wide {"兼容模式下跳过无关重绘"}
+                    else {"兼容模式下，在画布中间书写时跳过两侧工具栏的重绘"};
+                card(ctx,fonts,r,"减少工具栏重绘",detail,62);
+                toggle(ctx,app,r,ui::Control::Setting(hit),app.x11_writing.skip_toolbar_redraw);
+            }
             SetHit::ClassroomTimer=>{
                 card(ctx,fonts,r,"课堂计时器","启用后左右工具栏显示计时器按钮",62);
                 toggle(ctx,app,r,ui::Control::Setting(hit),app.classroom_timer_enabled);

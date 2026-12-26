@@ -22,6 +22,13 @@ pub const DEFAULT_SIDEBAR_POSITION: u8 = 50;
 pub const DEFAULT_LARGE_TOUCH_THRESHOLD: f64 = 64.0;
 pub const DEFAULT_LARGE_ERASE_SCALE10: i32 = 12;
 
+/// Saved independently so each X11 writing experiment can be compared on its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct X11Writing {
+    pub reduce_wait: bool,
+    pub skip_toolbar_redraw: bool,
+}
+
 /// Applies only to the contact that closes the pen palette.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PenTapSettings {
@@ -292,6 +299,9 @@ pub struct App {
     pub sidebar_alpha: u8,
     pub fade_toolbar_during_show: bool,
     pub toolbar_icons_only: bool,
+    /// Actual overlay backend, independent of the CPU/GPU rendering preference.
+    pub x11_session: bool,
+    pub x11_writing: X11Writing,
     /// Compatibility mode forces the tiny-skia CPU path. It is off by default;
     /// when off, startup prefers GPU and only falls back to CPU if needed.
     pub render_compat: bool,
@@ -488,6 +498,8 @@ impl App {
             sidebar_alpha: DEFAULT_SIDEBAR_ALPHA,
             fade_toolbar_during_show: false,
             toolbar_icons_only: false,
+            x11_session: false,
+            x11_writing: X11Writing::default(),
             render_compat: false,
             render_backend: RenderBackend::Auto,
             render_backends: std::cell::Cell::new(0),
@@ -576,6 +588,11 @@ impl App {
         if !s.is_finite() { return; }
         let s = s.clamp(1.0, 4.0);
         self.configure_geometry(self.screen_w, self.screen_h, s);
+    }
+
+    /// Includes pointer-emulated pens and canvas contacts, excluding touches on controls.
+    pub fn x11_stroke_active(&self) -> bool {
+        self.x11_session && (self.is_drawing || !self.t_prev_pos.is_empty())
     }
 
     // ---- 侧边栏尺寸 ----
@@ -1508,6 +1525,8 @@ fn parse_settings(app: &mut App, content: &str) {
             }
             "fadeToolbarDuringShow" => app.fade_toolbar_during_show = v == "1",
             "toolbarIconsOnly" => app.toolbar_icons_only = v == "1",
+            "x11ReduceWait" => app.x11_writing.reduce_wait = v == "1",
+            "x11SkipToolbarRedraw" => app.x11_writing.skip_toolbar_redraw = v == "1",
             "renderCompat" => app.render_compat = v == "1",
             "renderBackend" => app.render_backend = RenderBackend::from_key(v),
             // Old configs used gpuRender=1 for GPU. Migrate it only when the
@@ -1584,7 +1603,8 @@ pub fn save_settings(app: &App) {
 fn serialize_settings(app: &App) -> String {
     format!(
         "configVersion=4\nwpsDebug={}\nwpsTestMode={}\nstartupDelay={}\nsidebarExpandMinutes={}\nsidebarStartupPosition={}\nsbScale={:.2}\nsidebarAlpha={}\nfadeToolbarDuringShow={}\ntoolbarIconsOnly={}\nrenderCompat={}\nrenderBackend={}\npreviewCacheEnabled={}\npreviewCachePages={}\nprocessBlock={}\nclassroomTimer={}\nlargeTouchThreshold={}\nlargeEraseScale10={}\n\
-         penTapEnabled={}\npenTapMaxMs={}\npenTapFingerPx={}\npenTapPointerPx={}\ntheme={}\nthemeAccent={}\n",
+         penTapEnabled={}\npenTapMaxMs={}\npenTapFingerPx={}\npenTapPointerPx={}\ntheme={}\nthemeAccent={}\n\
+         x11ReduceWait={}\nx11SkipToolbarRedraw={}\n",
         1,
         1,
         app.startup_delay,
@@ -1608,6 +1628,8 @@ fn serialize_settings(app: &App) -> String {
         app.pen_tap.pointer_px,
         app.theme.preference.key(),
         app.theme.accent.key(),
+        u8::from(app.x11_writing.reduce_wait),
+        u8::from(app.x11_writing.skip_toolbar_redraw),
     )
 }
 
@@ -2006,6 +2028,25 @@ mod undo_tests {
 mod theme_tests {
     use super::*;
     use crate::ui_theme::{Preference, Theme};
+
+    #[test]
+    fn x11_writing_experiments_are_independent_and_never_enable_a_backend() {
+        let make = || App::new(Pixmap::new(120, 100).unwrap(), 120, 100);
+        let mut app = make();
+        parse_settings(&mut app, "configVersion=4\nrenderCompat=1\n");
+        assert_eq!(app.x11_writing, X11Writing { reduce_wait: false, skip_toolbar_redraw: false });
+        app.x11_session = true;
+        for reduce_wait in [false, true] {
+            for skip_toolbar_redraw in [false, true] {
+                app.x11_writing = X11Writing { reduce_wait, skip_toolbar_redraw };
+                let mut loaded = make();
+                parse_settings(&mut loaded, &serialize_settings(&app));
+                assert_eq!(loaded.x11_writing, app.x11_writing);
+                assert!(loaded.render_compat);
+                assert!(!loaded.x11_session);
+            }
+        }
+    }
 
     #[test]
     fn render_compat_is_off_by_default_and_round_trips() {

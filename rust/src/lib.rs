@@ -1654,6 +1654,16 @@ pub fn handle_settings_hit(rt: &Rt, app: &mut App, hit: SetHit) {
             app.toolbar_icons_only = !old;
             app::save_settings(app);
         }
+        SetHit::X11ReduceWait | SetHit::X11SkipToolbarRedraw => {
+            let value = if hit == SetHit::X11ReduceWait {
+                &mut app.x11_writing.reduce_wait
+            } else {
+                &mut app.x11_writing.skip_toolbar_redraw
+            };
+            app.settings_ui.begin_toggle(ui::Control::Setting(hit), *value);
+            *value = !*value;
+            app::save_settings(app);
+        }
         SetHit::PenTapEnabled => {
             let old = app.pen_tap.enabled;
             app.settings_ui.begin_toggle(ui::Control::Setting(hit), old);

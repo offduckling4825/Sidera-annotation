@@ -2814,6 +2814,33 @@ fn reopening_settings_starts_on_appearance_without_replaying_the_previous_tab() 
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn writing_experiments_toggle_separately_from_the_settings_panel() {
+    let (rt, mut app, mut ip) = ui_fixture();
+    app.configure_geometry(1280, 720, 1.0);
+    app.x11_session = true;
+    open_settings(&rt, &mut app);
+    let mut tap = |app: &mut App, hit| {
+        let r = ui::control_rect(app, ui::Control::Setting(hit)).unwrap();
+        let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
+        on_press(&rt, app, &mut ip, None, x, y, 1);
+        on_release(&rt, app, &mut ip, None, x, y, 1);
+    };
+    tap(&mut app, SetHit::Tab(settings_state::Tab::Experimental));
+    assert!(app.settings_ui.dialog.is_none());
+    for (hit, reduce_wait, skip_toolbar_redraw) in [
+        (SetHit::X11ReduceWait, true, false),
+        (SetHit::X11SkipToolbarRedraw, true, true),
+        (SetHit::X11ReduceWait, false, true),
+        (SetHit::X11SkipToolbarRedraw, false, false),
+    ] {
+        tap(&mut app, hit);
+        assert_eq!(app.x11_writing, app::X11Writing { reduce_wait, skip_toolbar_redraw });
+        assert!(!app.render_compat);
+    }
+}
+
 #[test]
 fn developer_options_prompt_once_per_settings_session_and_cancel_preserves_the_page() {
     use settings_state::{Dialog, DialogHit, Tab};
