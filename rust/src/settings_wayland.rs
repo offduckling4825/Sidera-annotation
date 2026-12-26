@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use smithay_client_toolkit::{
     activation::{ActivationHandler, ActivationState, RequestData},
-    compositor::{CompositorHandler, CompositorState},
+    compositor::{CompositorHandler, CompositorState, Region},
     delegate_activation, delegate_compositor, delegate_output, delegate_pointer, delegate_registry,
     delegate_seat, delegate_shm, delegate_xdg_shell, delegate_xdg_window,
     output::{OutputHandler, OutputState},
@@ -76,6 +76,7 @@ struct Devices {
 
 struct State {
     window: Window,
+    title: &'static str,
     compositor: CompositorState,
     registry: RegistryState,
     seats: SeatState,
@@ -92,6 +93,10 @@ struct State {
     configured: bool,
     dirty: bool,
     maximized: bool,
+    modern: bool,
+    preview: bool,
+    normal_size: (i32,i32),
+    chrome: crate::settings_window::Chrome,
     fractional: Option<WpFractionalScaleV1>,
     viewport: Option<WpViewport>,
     activation_retry: bool,
@@ -117,18 +122,23 @@ impl WaylandWindow {
         let viewport = globals.bind::<WpViewporter, _, _>(&queue, 1..=1, ()).ok()
             .map(|viewporter| viewporter.get_viewport(&surface, &queue, ()));
         let window = shell.create_window(surface, WindowDecorations::ClientOnly, &queue);
-        window.set_title("Sidera · 偏好设置");
+        let title = app.settings_ui.title();
+        let (w, h) = app.settings_ui.default_size();
+        window.set_title(title);
         window.set_app_id("sidera");
-        window.set_min_size(Some((MIN_WIDTH, MIN_HEIGHT)));
+        let modern=app.settings_ui.modern;
+        let min=if modern{(360,340)}else{(MIN_WIDTH,MIN_HEIGHT)};
+        let outer=if modern{(w,h)}else{(w+2*BORDER,h+TITLE+BORDER)};
+        let size=(outer.0.min(app.screen_w-24).max(min.0 as i32),outer.1.min(app.screen_h-24).max(min.1 as i32));
+        window.set_min_size(Some(min));
         window.commit();
         connection.flush()?;
         let state = State {
-            window, compositor, registry: RegistryState::new(&globals),
+            window, title, compositor, registry: RegistryState::new(&globals),
             seats: SeatState::new(&globals, &queue), outputs: OutputState::new(&globals, &queue),
             shm, activation: ActivationState::bind(&globals, &queue).ok(),
             devices: Vec::new(), touch: None, events: Vec::new(), pool, buffers: [None, None],
-            size: ((860 + BORDER * 2).min(app.screen_w - 24).max(MIN_WIDTH as i32),
-                (620 + TITLE + BORDER).min(app.screen_h - 24).max(MIN_HEIGHT as i32)),
+            size,modern,normal_size:size,preview:false,chrome:Default::default(),
             scale: 1.0, configured: false, dirty: true, maximized: false,
             fractional, viewport, activation_retry: false,
             repeat_rate: 25, repeat_delay: 600, repeat: None,
@@ -153,13 +163,56 @@ impl WaylandWindow {
         }
     }
 
+    pub(crate) fn set_preview(&self,active:bool) {
+        let mut transport=self.transport.borrow_mut();
+        let s=&mut transport.state;
+        if s.preview==active{return}
+        s.preview=active;
+        s.repeat=None;
+        s.touch=None;
+        s.configured=false;
+        if active{
+            s.window.wl_surface().attach(None,0,0);
+        }else{
+            // xdg-shell resets role state on unmap. Commit without a buffer
+            // and wait for the compositor to configure the surface again.
+            s.activation_retry=false;
+            s.window.set_title(s.title);
+            s.window.set_app_id("sidera");
+            s.window.set_min_size(Some((360,340)));
+            if s.maximized{s.window.set_maximized();}
+            s.dirty=true;
+        }
+        s.window.commit();
+        let _=transport.connection.flush();
+    }
+    pub(crate) fn minimize(&self){
+        let transport=self.transport.borrow();
+        transport.state.window.set_minimized();
+        let _=transport.connection.flush();
+    }
+    pub(crate) fn toggle_maximize(&self){
+        let transport=self.transport.borrow();
+        transport.state.toggle_maximize();
+        let _=transport.connection.flush();
+    }
+    pub(crate) fn maximized(&self)->bool{self.transport.borrow().state.maximized}
+
     pub(crate) fn logical_size(&self) -> (i32, i32) {
-        let (width, height) = self.transport.borrow().state.size;
+        let transport=self.transport.borrow();
+        let (width, height) = transport.state.size;
+        if transport.state.modern{return (width,height)}
         ((width - 2 * BORDER).max(1), (height - TITLE - BORDER).max(1))
     }
 
     pub(crate) fn invalidate(&self) {
         self.transport.borrow_mut().state.dirty = true;
+    }
+    #[cfg(test)]
+    pub(crate) fn presented(&self, title: &str) -> bool {
+        let transport = self.transport.borrow();
+        let state = &transport.state;
+        state.configured && !state.dirty && state.title == title && if state.modern {self.body.borrow().is_some()}else{self.frame.borrow().is_some()}
     }
 
     pub(crate) fn events(&self) -> Result<Vec<WindowEvent>> {
@@ -180,10 +233,17 @@ impl WaylandWindow {
     pub(crate) fn paint(&self, rt: &Rt, app: &App) {
         // Drawing the common UI consults logical_size(), so release the
         // transport borrow before calling the renderer.
+        let mut chrome=std::mem::take(&mut self.transport.borrow_mut().state.chrome);
+        chrome.update(app);
         let (size, scale, viewport, buffer) = {
             let mut transport = self.transport.borrow_mut();
             let state = &mut transport.state;
-            if !state.configured || !state.dirty { return; }
+            state.chrome=chrome;
+            if state.preview || !state.configured || !state.dirty { return; }
+            if state.title != app.settings_ui.title() {
+                state.title = app.settings_ui.title();
+                state.window.set_title(state.title);
+            }
             let Some(buffer) = state.available_buffer() else { return };
             (state.size, state.scale, state.viewport.is_some(), buffer)
         };
@@ -191,8 +251,9 @@ impl WaylandWindow {
         // the nearest integer buffer scale instead.
         let render_scale = if viewport { scale.clamp(1.0, 4.0) } else { scale.round().clamp(1.0, 4.0) };
         let (width, height) = size;
-        let body_w = (((width - 2 * BORDER) as f64) * render_scale).round().max(1.0) as u32;
-        let body_h = (((height - TITLE - BORDER) as f64) * render_scale).round().max(1.0) as u32;
+        let (client_width,client_height)=self.logical_size();
+        let body_w=(f64::from(client_width)*render_scale).round().max(1.0) as u32;
+        let body_h=(f64::from(client_height)*render_scale).round().max(1.0) as u32;
         let frame_w = ((width as f64) * render_scale).round().max(1.0) as u32;
         let frame_h = ((height as f64) * render_scale).round().max(1.0) as u32;
         let mut body_cache = self.body.borrow_mut();
@@ -201,6 +262,10 @@ impl WaylandWindow {
         }
         let Some(body) = body_cache.as_mut() else { return };
         ui::draw_settings_window(app, &rt.fonts, rt.icon.as_ref(), body, render_scale as f32);
+        if app.settings_ui.modern{
+            self.present(body,buffer);
+            return;
+        }
         let mut frame_cache = self.frame.borrow_mut();
         if frame_cache.as_ref().is_none_or(|frame| frame.width() != frame_w || frame.height() != frame_h) {
             *frame_cache = Pixmap::new(frame_w, frame_h);
@@ -212,13 +277,17 @@ impl WaylandWindow {
         let title = (TITLE as f64 * render_scale).round() as i32;
         frame.draw_pixmap(border, title, body.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
         let mut ctx = Ctx { palette, pm: frame, tr: Transform::from_scale(render_scale as f32, render_scale as f32) };
-        ctx.text(&rt.fonts, "Sidera · 偏好设置", 16.0, 25.0, 14.0, c(palette.text));
+        ctx.text(&rt.fonts.for_settings(), app.settings_ui.title(), 16.0, 25.0, 14.0, c(palette.text));
         let close = close_rect(width);
         ctx.fill_round(close, 5.0, alpha(palette.border, 100));
         let x = (close.x + close.w / 2) as f32;
         let y = (close.y + close.h / 2) as f32;
         ctx.stroke_line((x - 4.0, y - 4.0), (x + 4.0, y + 4.0), c(palette.text), 1.5);
         ctx.stroke_line((x - 4.0, y + 4.0), (x + 4.0, y - 4.0), c(palette.text), 1.5);
+        self.present(frame,buffer);
+    }
+
+    fn present(&self,frame:&Pixmap,buffer:usize){
         let mut transport = self.transport.borrow_mut();
         if let Err(error) = transport.state.present(frame, buffer) {
             log::warn!("无法绘制 Wayland 设置窗口：{error}");
@@ -244,13 +313,14 @@ impl State {
         if self.buffers[index].as_ref().is_none_or(|buffer|
             buffer.height() != height || buffer.stride() != width * 4) {
             self.buffers[index] = None;
-            let (buffer, _) = self.pool.create_buffer(width, height, width * 4, wl_shm::Format::Xrgb8888)?;
+            let format = if self.modern { wl_shm::Format::Argb8888 } else { wl_shm::Format::Xrgb8888 };
+            let (buffer, _) = self.pool.create_buffer(width, height, width * 4, format)?;
             self.buffers[index] = Some(buffer);
         }
         let buffer = self.buffers[index].as_ref().unwrap();
         let Some(bytes) = buffer.canvas(&mut self.pool) else { return Ok(()) };
         for (dst, src) in bytes.chunks_exact_mut(4).zip(frame.data().chunks_exact(4)) {
-            dst.copy_from_slice(&[src[2], src[1], src[0], 255]);
+            dst.copy_from_slice(&[src[2], src[1], src[0], src[3]]);
         }
         let surface = self.window.wl_surface();
         if let Some(viewport) = self.viewport.as_ref() {
@@ -266,11 +336,34 @@ impl State {
         Ok(())
     }
 
+    fn local(&self,x:i32,y:i32)->(i32,i32){
+        if self.modern{(x,y)}else{(x-BORDER,y-TITLE)}
+    }
+
+    fn toggle_maximize(&self){
+        if self.maximized{self.window.unset_maximized()}else{self.window.set_maximized()}
+    }
+
+    fn update_input_region(&self) {
+        let surface = self.window.wl_surface();
+        if !self.maximized {
+            if let Ok(region) = Region::new(&self.compositor) {
+                // Regions use surface coordinates even with fractional buffer scaling.
+                let (w, h) = self.size;
+                crate::settings_panel::window::corners::bands(w, h, 1.0, |r| region.add(r.x, r.y, r.w, r.h));
+                surface.set_input_region(Some(region.wl_region()));
+                return;
+            }
+        }
+        surface.set_input_region(None);
+    }
+
     fn resize_edge(&self, x: i32, y: i32) -> Option<ResizeEdge> {
         if self.maximized { return None; }
         let (width, height) = self.size;
-        let horizontal = if x < BORDER { -1 } else if x >= width - BORDER { 1 } else { 0 };
-        let vertical = if y < BORDER { -1 } else if y >= height - BORDER { 1 } else { 0 };
+        let edge=if self.modern{4}else{BORDER};
+        let horizontal = if x < edge { -1 } else if x >= width - edge { 1 } else { 0 };
+        let vertical = if y < edge { -1 } else if y >= height - edge { 1 } else { 0 };
         Some(match (horizontal, vertical) {
             (-1, -1) => ResizeEdge::TopLeft,
             (1, -1) => ResizeEdge::TopRight,
@@ -288,6 +381,13 @@ impl State {
     fn press(&mut self, seat: &wl_seat::WlSeat, serial: u32, x: i32, y: i32) -> bool {
         if let Some(edge) = self.resize_edge(x, y) {
             self.window.resize(seat, serial, edge);
+        } else if self.modern {
+            if let Some(double)=self.chrome.title(x,y){
+                if double{self.toggle_maximize()}else{self.window.move_(seat,serial);}
+            }else{
+                self.events.push(WindowEvent::Press(x,y));
+                return true;
+            }
         } else if close_rect(self.size.0).contains(x, y) {
             self.events.push(WindowEvent::Close);
         } else if y < TITLE {
@@ -307,15 +407,22 @@ impl WindowHandler for State {
 
     fn configure(&mut self, _: &Connection, queue: &QueueHandle<Self>, _: &Window,
         configure: WindowConfigure, _: u32) {
-        let (width, height) = self.size;
+        if self.preview{return}
+        let maximized=configure.is_maximized()||configure.is_fullscreen();
+        let (width,height)=if self.modern&&self.maximized&&!maximized{self.normal_size}else{self.size};
         let size = (configure.new_size.0.map_or(width, |w| w.get() as i32),
             configure.new_size.1.map_or(height, |h| h.get() as i32));
         if crate::app::valid_geometry(size.0, size.1, self.scale) {
-            if size != self.size {
+            if self.modern && !maximized {self.normal_size=size;}
+            let changed = size != self.size || maximized != self.maximized;
+            if changed {
                 self.size = size;
                 self.events.push(WindowEvent::Resized);
             }
-            self.maximized = configure.is_maximized() || configure.is_fullscreen();
+            self.maximized=maximized;
+            if self.modern && (changed || !self.configured) {
+                self.update_input_region();
+            }
             self.configured = true;
             self.dirty = true;
             // The first activation token can be requested before the surface is
@@ -414,7 +521,7 @@ impl PointerHandler for State {
         for event in events {
             if &event.surface != self.window.wl_surface() { continue; }
             let (x, y) = (event.position.0 as i32, event.position.1 as i32);
-            let (local_x, local_y) = (x - BORDER, y - TITLE);
+            let (local_x,local_y)=self.local(x,y);
             match event.kind {
                 PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
                     let cursor = match self.resize_edge(x, y) {
@@ -432,7 +539,7 @@ impl PointerHandler for State {
                 PointerEventKind::Leave { .. } => self.events.push(WindowEvent::Motion(-1, -1)),
                 PointerEventKind::Press { button: 0x110, serial, .. } => { self.press(&seat, serial, x, y); }
                 PointerEventKind::Release { button: 0x110, .. } => self.events.push(WindowEvent::Release(local_x, local_y)),
-                PointerEventKind::Axis { vertical, .. } if y >= TITLE => {
+                PointerEventKind::Axis { vertical, .. } if self.modern || y >= TITLE => {
                     let pages = if vertical.discrete != 0 { f64::from(vertical.discrete) } else { vertical.absolute / 40.0 };
                     self.events.push(WindowEvent::Scroll(local_x, local_y, pages));
                 }
@@ -452,13 +559,15 @@ impl Dispatch<wl_touch::WlTouch, ()> for State {
                     .map(|device| device.seat.clone()) else { return };
                 let (x, y) = (x as i32, y as i32);
                 if state.press(&seat, serial, x, y) {
-                    state.touch = Some((touch.clone(), id, x - BORDER, y - TITLE));
+                    let (x,y)=state.local(x,y);
+                    state.touch = Some((touch.clone(), id, x,y));
                 }
             }
             wl_touch::Event::Motion { id, x, y, .. } => {
+                let point=state.local(x as i32,y as i32);
                 if let Some((active, contact, cx, cy)) = &mut state.touch {
                     if active == touch && *contact == id {
-                        (*cx, *cy) = (x as i32 - BORDER, y as i32 - TITLE);
+                        (*cx,*cy)=point;
                         state.events.push(WindowEvent::Motion(*cx, *cy));
                     }
                 }
@@ -499,9 +608,11 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
             }
             wl_keyboard::Event::Key { key: code, state: WEnum::Value(wl_keyboard::KeyState::Pressed), .. }
                 if device.focused => {
-                if let Some(key) = crate::wayland::text_key(code, device.modifiers) {
+                let nav=if state.modern{crate::settings_input::navigation_key(code,device.modifiers)}else{None};
+                if let Some(key)=nav.or_else(||crate::wayland::text_key(code,device.modifiers)){
                     state.events.push(WindowEvent::Key(key));
-                    state.repeat = (state.repeat_rate > 0).then(|| {
+                    state.repeat = (state.repeat_rate > 0 && !matches!(key,
+                        crate::value_input::Key::Escape | crate::value_input::Key::Enter)).then(|| {
                         let delay = Duration::from_millis(state.repeat_delay.max(0) as u64);
                         Repeat {
                             keycode: code, key, next: Instant::now() + delay,

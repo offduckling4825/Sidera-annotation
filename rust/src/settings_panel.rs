@@ -5,12 +5,19 @@ use crate::{app::{App, now_ms, ToolbarFade}, settings_state::{self as state, Dia
     value_input::{self, Target}};
 use tiny_skia::{Pixmap, PixmapPaint, Transform};
 
+#[path = "settings_panel/window.rs"]
+pub(crate) mod window;
+
 fn inset(r:R,n:i32)->R {R {x:r.x+n,y:r.y+n,w:(r.w-n*2).max(1),h:(r.h-n*2).max(1)}}
 pub fn available_size(app: &App) -> (i32, i32) {
     app.settings_ui.window_size().unwrap_or((app.screen_w, app.screen_h))
 }
 
 pub fn rect(app:&App)->R {
+    if app.settings_ui.modern {
+        let (w,h)=available_size(app);
+        return R {x:0,y:0,w,h};
+    }
     if let Some((w, h)) = app.settings_ui.window_size() {
         return R { x: 0, y: 0, w, h };
     }
@@ -21,11 +28,13 @@ fn has_sidebar(app:&App)->bool {
     let p=rect(app);p.w>=680&&p.h>=400
 }
 pub fn content_rect(app:&App)->R {
+    if app.settings_ui.modern {return window::content_rect(app);}
     let p=rect(app);let wide=has_sidebar(app);
     let left=if wide {192}else{16};let top=if wide {94}else{90};
     R {x:p.x+left,y:p.y+top,w:p.w-left-20,h:(p.h-top-64).max(40)}
 }
 pub fn tab_rect(app:&App,index:usize)->R {
+    if app.settings_ui.modern {return window::tab_rect(app,index);}
     let p=rect(app);
     if has_sidebar(app) {
         let step=((p.h-108-94)/Tab::ALL.len() as i32).min(46);
@@ -41,12 +50,14 @@ fn quit_rect(app:&App)->R {
 fn both_backends(app:&App)->bool { app.render_backends.get() == 3 }
 
 const EXPERIMENTS: &[SetHit] = &[
+    SetHit::SettingsWindow,
     #[cfg(unix)] SetHit::X11ReduceWait,
     #[cfg(unix)] SetHit::X11SkipToolbarRedraw,
     SetHit::SmartToolbarFade,
 ];
 
 fn count(app:&App)->usize {match app.settings_ui.tab {
+    Tab::Home=>0,
     Tab::Appearance=>7,Tab::General=>9+usize::from(both_backends(app)),Tab::Addins=>3,Tab::About=>5,
     Tab::Developer=>if app.pen_tap.enabled {6} else {3},
     Tab::Experimental=>EXPERIMENTS.len(),
@@ -66,6 +77,7 @@ fn rows_rect(app:&App)->R {
 }
 const DEVELOPER_GAP: i32 = 14;
 pub fn layout(app:&App)->ui::SettingsLayout {
+    if app.settings_ui.modern {return window::layout(app);}
     let body=rows_rect(app);let stride=if body.w<460 {
         if app.settings_ui.tab==Tab::About {78}else{64}
     }else if app.settings_ui.tab==Tab::Developer {60}else{54};
@@ -85,9 +97,11 @@ pub fn change_page(app:&mut App,delta:i32)->bool {
     app.settings_ui.nav_from=app.settings_ui.nav_position();app.settings_ui.tab_at=now_ms();app.press=None;true
 }
 pub fn controls(app:&App)->Vec<(SetHit,R)> {
+    if app.settings_ui.modern {return window::controls(app);}
     let p=rect(app);let mut out=Vec::new();
     for tab in Tab::ALL {out.push((SetHit::Tab(tab),tab_rect(app,tab.index())));}
     match app.settings_ui.tab {
+        Tab::Home=>{},
         Tab::Appearance=>{
             if let Some(r)=row(app,0) {
                 let width=if r.w>=460 {294}else{r.w-16};let x=r.x+r.w-width-8;
@@ -130,6 +144,7 @@ pub fn controls(app:&App)->Vec<(SetHit,R)> {
     out
 }
 pub fn sliders(app:&App)->Vec<SliderDef> {
+    if app.settings_ui.modern {return window::sliders(app);}
     let values=match app.settings_ui.tab {
         Tab::Appearance=>vec![(SliderId::Alpha,2,30.0,255.0,app.sidebar_alpha as f32,1.0,false),
             (SliderId::Scale,3,0.5,1.4,app.sb_scale as f32,0.01,true),
@@ -251,7 +266,10 @@ pub fn layer(app:&App,ctx:&mut Ctx,opacity:f32,draw:impl FnOnce(&mut Ctx)) {
 fn draw_icon(ctx:&mut Ctx,icon:Option<&Pixmap>,x:i32,y:i32,size:f32) {
     if let Some(icon)=icon {ctx.pm.draw_pixmap(0,0,icon.as_ref(),&PixmapPaint::default(),ctx.tr.pre_translate(x as f32,y as f32).pre_scale(size/icon.width() as f32,size/icon.height() as f32),None);}
 }
-pub fn draw(app:&App,fonts:&Fonts,ctx:&mut Ctx,icon:Option<&Pixmap>) {layer(app,ctx,opacity(app),|ctx|draw_content(app,fonts,ctx,icon));}
+pub fn draw(app:&App,fonts:&Fonts,ctx:&mut Ctx,icon:Option<&Pixmap>) {
+    if app.settings_ui.modern {window::draw(app,fonts,ctx,icon);}
+    else {layer(app,ctx,opacity(app),|ctx|draw_content(app,fonts,ctx,icon));}
+}
 fn draw_content(app:&App,fonts:&Fonts,ctx:&mut Ctx,icon:Option<&Pixmap>) {
     let p=rect(app);let palette=ctx.palette;let wide=has_sidebar(app);let body=content_rect(app);let l=layout(app);
     ui::panel(ctx,p,14.0,1.0);
@@ -271,7 +289,7 @@ fn draw_content(app:&App,fonts:&Fonts,ctx:&mut Ctx,icon:Option<&Pixmap>) {
     for tab in Tab::ALL {
         let r=tab_rect(app,tab.index());
         if wide {
-            let glyph=match tab {Tab::Appearance=>Glyph::Pen,Tab::General=>Glyph::Settings,Tab::Addins=>Glyph::Document,Tab::Experimental=>Glyph::Flask,Tab::Developer=>Glyph::Code,Tab::About=>Glyph::Info};
+            let glyph=match tab {Tab::Appearance=>Glyph::Pen,Tab::Home|Tab::General=>Glyph::Settings,Tab::Addins=>Glyph::Document,Tab::Experimental=>Glyph::Flask,Tab::Developer=>Glyph::Code,Tab::About=>Glyph::Info};
             icons::draw(ctx,glyph,(r.x+12) as f32,(r.y+(r.h-16)/2) as f32,16.0,c(palette.muted),c(palette.muted));
             text(ctx,fonts,tab.label(),R {x:r.x+40,w:r.w-48,..r},15.0,palette.text);
         } else {
@@ -370,6 +388,10 @@ fn draw_content(app:&App,fonts:&Fonts,ctx:&mut Ctx,icon:Option<&Pixmap>) {
         for (hit,r) in controls(app) {match hit {
             SetHit::ProcessBlock=>card(ctx,fonts,r,"进程屏蔽  ›","选择需要暂停的进程",0),
             SetHit::PreviewCache=>page_cache_row(ctx,fonts,app,r),
+            SetHit::SettingsWindow=>{
+                card(ctx,fonts,r,"新版设置窗口","下次打开设置时使用独立窗口，支持中英文切换",62);
+                toggle(ctx,app,r,ui::Control::Setting(hit),app.settings_ui.preferences.enabled);
+            }
             SetHit::X11ReduceWait=>{
                 let detail=if !wide {"兼容模式下加快跟笔"}
                     else {"兼容模式下，缩短连续书写时读取笔尖位置的间隔"};
@@ -434,6 +456,7 @@ fn draw_content(app:&App,fonts:&Fonts,ctx:&mut Ctx,icon:Option<&Pixmap>) {
 }
 
 pub fn dialog_rect(app: &App) -> R {
+    if app.settings_ui.modern {return window::details::dialog_rect(app);}
     let (width, height) = available_size(app);
     let wps = app.settings_ui.dialog.is_some_and(state::Dialog::requires_wps_exit);
     let preferred_w:i32 = if wps {480}else{460};
@@ -444,17 +467,23 @@ pub fn dialog_rect(app: &App) -> R {
     R { x: (width - w) / 2, y: (height - h) / 2, w, h }
 }
 pub fn dialog_controls(app: &App) -> Vec<(DialogHit, R)> {
+    if app.settings_ui.modern {
+        return app.settings_ui.fluent.map.borrow().hits.iter().filter_map(|h|
+            if let Some(ui::Control::Dialog(d))=h.action.control(app){Some((d,h.visible))}else{None}).collect();
+    }
     let p = dialog_rect(app); let w = (p.w - 52) / 2;
     vec![(DialogHit::Cancel, R { x: p.x + 20, y: p.y + p.h - 64, w, h: 44 }),
         (DialogHit::Continue, R { x: p.x + 32 + w, y: p.y + p.h - 64, w, h: 44 })]
 }
 pub fn picker_rect(app: &App) -> R {
+    if app.settings_ui.modern {return window::details::picker_rect(app);}
     let (width, height) = available_size(app);
     let w = 440.min((width - 24).max(1)); let h = 448.min((height - 24).max(1));
     R { x: (width - w) / 2, y: (height - h) / 2, w, h }
 }
 pub const PRESETS: [Accent; 8] = [Accent::Teal, Accent::Blue, Accent::Green, Accent::Amber, Accent::Violet, Accent::Rose, Accent::Custom(0x40444F), Accent::Custom(0xEE7942)];
 pub fn picker_controls(app:&App)->Vec<(PickerHit,R)> {
+    if app.settings_ui.modern {return window::details::picker_controls(app);}
     let p=picker_rect(app);let compact=p.h<360;
     let field=R {x:p.x+20,y:p.y+if compact {50}else{54},w:p.w-40,h:(p.h-if compact {210}else{276}).max(24)};
     let hue=R {x:field.x,y:field.y+field.h+12,w:field.w,h:20};
@@ -482,7 +511,18 @@ pub fn picker_drag(app: &mut App, hit: PickerHit, x: i32, y: i32) {
         _ => {}
     }
 }
+
+fn developer_notice(compact: bool) -> (&'static str, &'static str) {
+    if compact {
+        ("手掌擦除太灵敏，写字时容易误擦。\n轻点范围太大，可能漏掉短笔画。",
+         "点数值旁的重置按钮可恢复默认值。")
+    } else {
+        (state::Dialog::Developer.body(), "点数值旁的重置按钮，可恢复该项的默认值。")
+    }
+}
+
 pub fn draw_overlay(app: &App, fonts: &Fonts, ctx: &mut Ctx) {
+    if app.settings_ui.modern {return;}
     if app.settings_ui.dialog.is_none() && app.settings_ui.picker.is_none() { return; }
     let opacity = state::ease(app.settings_ui.overlay_at, 160) * if app.settings_ui.overlay_closing_at == 0 { 1.0 } else { 1.0 - state::ease(app.settings_ui.overlay_closing_at, 120) };
     layer(app,ctx, opacity, |ctx| {
@@ -515,10 +555,11 @@ pub fn draw_overlay(app: &App, fonts: &Fonts, ctx: &mut Ctx) {
                 text(ctx,fonts,dialog.title(),R {x:p.x+24,y:p.y+14,w:p.w-48,h:36},18.0,palette.text);
                 p.y+p.h-76
             };
-            let body=if dialog==state::Dialog::Developer && p.w<380 {
-                "手掌识别阈值过低，写字时可能误擦。\n轻点容差过大，可能漏掉短笔画。\n点数值旁的重置按钮可恢复默认值。"
-            } else {dialog.body()};
-            let lines=wrapped(fonts,body,14.0,p.w-48);
+            let (body,hint)=if dialog==state::Dialog::Developer {
+                developer_notice(p.w<380)
+            } else {(dialog.body(),"")};
+            let mut lines=wrapped(fonts,body,14.0,p.w-48);
+            if !hint.is_empty() {lines.extend(wrapped(fonts,hint,14.0,p.w-48));}
             let body_top=p.y+62;
             for (i,line) in lines.iter().take(((body_bottom-body_top)/20).max(0) as usize).enumerate() {
                 text(ctx,fonts,line,R {x:p.x+24,y:body_top+i as i32*20,w:p.w-48,h:20},14.0,palette.text);
@@ -613,7 +654,9 @@ pub fn inspector_lines(app: &App, fonts: &Fonts) -> std::rc::Rc<Vec<String>> {
     if let Some((cached_key, lines)) = app.settings_ui.inspector_cache.borrow().as_ref() {
         if *cached_key == key { return lines.clone(); }
     }
-    let lines = std::rc::Rc::new(wrapped(fonts, &app.diag_text, 13.0, width));
+    let lines = std::rc::Rc::new(if app.settings_ui.modern {
+        window::wrap(fonts, &app.diag_text, 13.0, width)
+    } else {wrapped(fonts, &app.diag_text, 13.0, width)});
     *app.settings_ui.inspector_cache.borrow_mut() = Some((key, lines.clone()));
     lines
 }
@@ -639,7 +682,7 @@ fn draw_inspector_pager(app:&App,fonts:&Fonts,ctx:&mut Ctx,page:usize,pages:usiz
         let x=if !labeled {b.x+(b.w-18)/2}else if delta<0 {start}else{start+50};
         icons::draw(ctx,if delta<0 {Glyph::Left}else{Glyph::Right},x as f32,(b.y+13) as f32,18.0,c(ink),c(ink));
         if labeled {
-            text(ctx,fonts,if delta<0 {"上一页"}else{"下一页"},R {x:if delta<0 {start+24}else{start},w:44,..b},13.0,ink);
+            text(ctx,fonts,if delta<0 {app.settings_ui.tr("上一页","Prev")}else{app.settings_ui.tr("下一页","Next")},R {x:if delta<0 {start+24}else{start},w:44,..b},13.0,ink);
         }
     }
     for x in [previous.x+previous.w,next.x] {
@@ -651,11 +694,21 @@ fn draw_inspector_pager(app:&App,fonts:&Fonts,ctx:&mut Ctx,page:usize,pages:usiz
 pub fn draw_inspector(app: &App, fonts: &Fonts, ctx: &mut Ctx) {
     let p = ui::diag_rect(app); let palette = ctx.palette;
     layer(app,ctx, state::ease(app.settings_ui.overlay_at,160), |ctx| {
-        ui::panel(ctx,p,12.0,1.0);
-        text(ctx,fonts,app.settings_ui.inspector.title(),R { x:p.x+22,y:p.y+14,w:p.w-136,h:36 },19.0,palette.text);
+        let s=&app.settings_ui;
+        if s.modern {
+            ctx.fill_round(rect(app),0.0,alpha(0x0B1621,94));
+            ui::surface(ctx,p,16.0,c(palette.paper),c(palette.border));
+        } else {ui::panel(ctx,p,12.0,1.0);}
+        let title=if s.modern {match s.inspector {
+            state::Inspector::Diagnostics=>s.tr("系统信息","System information"),
+            state::Inspector::Logs=>s.tr("运行日志","Application log"),
+            state::Inspector::Notice=>s.tr("操作结果","WPS integration"),
+        }} else {s.inspector.title()};
+        let spare=if s.inspector==state::Inspector::Logs {136}else{44};
+        text(ctx,fonts,title,R { x:p.x+22,y:p.y+14,w:p.w-spare,h:36 },19.0,palette.text);
         let lines=inspector_lines(app,fonts); let size=inspector_page_size(app); let pages=lines.len().div_ceil(size).max(1);
         let page=app.settings_ui.inspector_page.min(pages-1);
-        text(ctx,fonts,if pages>1 {"支持滚轮与上下滑动翻页"}else{"全部内容"},R { x:p.x+22,y:p.y+48,w:p.w-44,h:20 },12.0,palette.muted);
+        text(ctx,fonts,if pages>1 {s.tr("支持滚轮与上下滑动翻页","Scroll or swipe to change pages.")}else{s.tr("全部内容","All entries")},R { x:p.x+22,y:p.y+48,w:p.w-44,h:20 },12.0,palette.muted);
         let body=inspector_body_rect(app);
         let draw_page = |ctx: &mut Ctx, page: usize, offset: i32| {
             for (i,line) in lines.iter().skip(page*size).take(size).enumerate() {
@@ -678,13 +731,14 @@ pub fn draw_inspector(app: &App, fonts: &Fonts, ctx: &mut Ctx) {
         ctx.stroke_line(((p.x+18) as f32,(footer.y-8) as f32),((p.x+p.w-18) as f32,(footer.y-8) as f32),alpha(palette.border,120),1.0);
         draw_inspector_pager(app,fonts,ctx,page,pages);
         for (hit,r) in inspector_controls(app) {
-            let label=match hit {SetHit::InspectorPage(_)=>continue,SetHit::ClearLog=>"清空日志",_=>"关闭"};
+            let label=match hit {SetHit::InspectorPage(_)=>continue,SetHit::ClearLog=>s.tr("清空日志","Clear log"),_=>s.tr("关闭","Close")};
             button(ctx,fonts,r,label,hit==SetHit::InspectorClose);
         }
     });
 }
 
 pub fn process_rect(app: &App) -> R {
+    if app.settings_ui.modern {return rect(app);}
     if let Some((w, h)) = app.settings_ui.window_size() {
         return R { x: 0, y: 0, w, h };
     }
@@ -759,21 +813,25 @@ fn draw_process_pager(app:&App,fonts:&Fonts,ctx:&mut Ctx,start:usize,total:usize
         let ink=if enabled {p.text}else{p.disabled_ink};let labeled=b.w>=88;
         let x=if labeled {b.x+10}else{b.x+(b.w-18)/2};
         icons::draw(ctx,if up {Glyph::Up}else{Glyph::Down},x as f32,(b.y+13) as f32,18.0,c(ink),c(ink));
-        if labeled {text(ctx,fonts,if up {"上一组"}else{"下一组"},R {x:b.x+34,w:44,..b},13.0,ink);}
+        if labeled {text(ctx,fonts,if up {app.settings_ui.tr("上一组","Prev")}else{app.settings_ui.tr("下一组","Next")},R {x:b.x+34,w:44,..b},13.0,ink);}
     }
     for x in [previous.x+previous.w,next.x] {
         ctx.stroke_line((x as f32,(visual.y+8) as f32),(x as f32,(visual.y+24) as f32),alpha(p.border,150),1.0);
     }
     let counter=R {x:previous.x+previous.w+4,w:(next.x-previous.x-previous.w-8).max(1),..r};
-    let label=if total==0 {"0 条".into()}else{format!("{}–{} / {}",start+1,(start+process_visible_rows(app)).min(total),total)};
+    let label=if total==0 {app.settings_ui.tr("0 条","0").into()}else{format!("{}–{} / {}",start+1,(start+process_visible_rows(app)).min(total),total)};
     ctx.text_center(fonts,counter,&fitted(fonts,&label,12.0,counter.w),12.0,c(p.muted));
 }
 pub fn draw_process(app: &App, fonts: &Fonts, ctx: &mut Ctx) {
     use ui::ProcessHit as H;
     layer(app,ctx,state::ease(app.settings_ui.overlay_at,160),|ctx| {
-        let p=process_rect(app); let palette=ctx.palette; ui::panel(ctx,p,12.0,1.0);
-        text(ctx,fonts,"进程屏蔽",R {x:p.x+20,y:p.y+10,w:p.w-174,h:34},20.0,palette.text);
-        text(ctx,fonts,"启用后暂停匹配进程，关闭屏蔽会恢复",R {x:p.x+20,y:p.y+44,w:p.w-40,h:20},12.0,palette.muted);
+        let s=&app.settings_ui;
+        let p=process_rect(app); let palette=ctx.palette;
+        if s.modern {ctx.fill_round(p,0.0,c(palette.surface));}
+        else {ui::panel(ctx,p,12.0,1.0);}
+        let title=if s.modern {s.tr("暂停指定进程",if p.w<480 {"Pause apps"}else{"Pause selected processes"})}else{"进程屏蔽"};
+        text(ctx,fonts,title,R {x:p.x+20,y:p.y+10,w:p.w-174,h:34},20.0,palette.text);
+        text(ctx,fonts,if s.modern {s.tr("启用后暂停匹配的进程，关闭后尝试恢复。","Turn off to resume paused processes.")}else{"启用后暂停匹配进程，关闭屏蔽会恢复"},R {x:p.x+20,y:p.y+44,w:p.w-40,h:20},12.0,palette.muted);
         let rows=ui::process_rows(app);let list=process_list_rect(app);let visible=process_visible_rows(app);
         let start=app.process_scroll.min(rows.len().saturating_sub(visible));
         let visual=app.settings_ui.process_scroll_visual(app.process_scroll);
@@ -785,20 +843,20 @@ pub fn draw_process(app: &App, fonts: &Fonts, ctx: &mut Ctx) {
             if matches!(hit, H::Rule(_) | H::Proc(_)) { continue; }
             match hit {
                 H::Enable => {
-                    text(ctx,fonts,if app.process_block_enabled {"已启用"}else{"未启用"},R {w:r.w-54,..r},13.0,palette.muted);
+                    text(ctx,fonts,if app.process_block_enabled {s.tr("已启用","On")}else{s.tr("未启用","Off")},R {w:r.w-66,..r},13.0,palette.muted);
                     toggle(ctx,app,r,ui::Control::Process(H::Enable),app.process_block_enabled);
                 }
                 H::View(view)=>{
                     let selected=app.settings_ui.process_view==view;
                     let visual=R {x:r.x+1,y:r.y+6,w:r.w-2,h:32};
                     if selected {ctx.fill_round(visual,6.0,c(palette.accent_light));}
-                    let (label,count)=if view==state::ProcessView::Rules {("已添加",app.process_rules.len())}else{("运行中",app.process_scan.len())};
+                    let (label,count)=if view==state::ProcessView::Rules {(s.tr("已添加","Rules"),app.process_rules.len())}else{(s.tr("运行中","Running"),app.process_scan.len())};
                     ctx.text_center(fonts,visual,&fitted(fonts,&format!("{label}  {count}"),13.0,visual.w-8),13.0,c(if selected {palette.text}else{palette.muted}));
                 }
                 H::Input => {
                     let visual=R {y:r.y+4,h:36,..r};
                     ui::surface(ctx,visual,6.0,c(palette.surface),c(if app.process_input_active {palette.accent_line}else{palette.border}));
-                    text(ctx,fonts,if app.process_input.is_empty() {"按进程名或路径添加"}else{&app.process_input},R {x:r.x+10,w:r.w-20,..r},13.0,if app.process_input.is_empty(){palette.muted}else{palette.text});
+                    text(ctx,fonts,if app.process_input.is_empty() {s.tr("按进程名或路径添加","Process name or path")}else{&app.process_input},R {x:r.x+10,w:r.w-20,..r},13.0,if app.process_input.is_empty(){palette.muted}else{palette.text});
                 }
                 H::ScrollUp | H::ScrollDown=>{},
                 H::Scan if r.w<60=>{
@@ -809,11 +867,12 @@ pub fn draw_process(app: &App, fonts: &Fonts, ctx: &mut Ctx) {
                 H::Add if !ui::control_enabled(app,ui::Control::Process(hit))=>{
                     let visual=R {y:r.y+6,h:32,..r};
                     ui::surface(ctx,visual,6.0,c(palette.disabled_surface),c(palette.disabled_border));
-                    ctx.text_center(fonts,visual,"添加",13.0,c(palette.disabled_ink));
+                    ctx.text_center(fonts,visual,s.tr("添加","Add"),13.0,c(palette.disabled_ink));
                 }
                 _ => {
-                    let label=match hit {H::Add=>"添加",H::Paste=>"粘贴",H::Scan=>"刷新列表",_=>"完成"};
-                    button(ctx,fonts,r,label,matches!(hit,H::Done|H::Add));
+                    let label=match hit {H::Add=>s.tr("添加","Add"),H::Paste=>s.tr("粘贴","Paste"),H::Scan=>s.tr("刷新列表","Refresh"),_=>s.tr("完成","Done")};
+                    let primary=matches!(hit,H::Done|H::Add);
+                    button(ctx,fonts,r,label,primary);
                 }
             }
         }
@@ -831,14 +890,14 @@ pub fn draw_process(app: &App, fonts: &Fonts, ctx: &mut Ctx) {
             text(ctx, fonts, detail, R { x: r.x + 46, y: r.y + 27, w: r.w - 116, h: 17 }, 11.0, palette.muted);
             let action = R { x: r.x + r.w - 60, y: r.y + 11, w: 52, h: 28 };
             ui::surface(ctx, action, 5.0, c(palette.surface), alpha(palette.border, 120));
-            ctx.text_center(fonts, action, if selected { "移除" } else { "添加" }, 12.0, c(if selected { palette.danger } else { palette.text }));
+            ctx.text_center(fonts, action, if selected { s.tr("移除","Remove") } else { s.tr("添加","Add") }, 12.0, c(if selected { palette.danger } else { palette.text }));
         }
         draw_process_pager(app, fonts, ctx, start, rows.len());
         if rows.is_empty() {
             let rules=app.settings_ui.process_view==state::ProcessView::Rules;
             let top=list.y+(list.h-48)/2;
-            text(ctx,fonts,if rules {"还没有添加屏蔽规则"}else{"暂无运行中的进程"},R {x:list.x+18,y:top,w:list.w-36,h:24},14.0,palette.text);
-            text(ctx,fonts,if rules {"从“运行中”点选添加，或输入进程名"}else{"点击刷新，重新获取当前进程"},R {x:list.x+18,y:top+26,w:list.w-36,h:20},12.0,palette.muted);
+            text(ctx,fonts,if rules {s.tr("还没有添加屏蔽规则","No rules yet")}else{s.tr("暂无运行中的进程","No running processes found")},R {x:list.x+18,y:top,w:list.w-36,h:24},14.0,palette.text);
+            text(ctx,fonts,if rules {s.tr("从“运行中”点选添加，或输入进程名","Select a process from Running.")}else{s.tr("点击刷新，重新获取当前进程","Refresh to scan again.")},R {x:list.x+18,y:top+26,w:list.w-36,h:20},12.0,palette.muted);
         } else if rows.len()>visible {
             let h=(group.h*visible as i32/rows.len() as i32).max(18);
             let y=group.y+(group.h-h)*start as i32/(rows.len()-visible) as i32;

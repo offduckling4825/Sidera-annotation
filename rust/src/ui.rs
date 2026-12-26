@@ -78,8 +78,12 @@ pub enum PopupHit {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SetHit {
+    SettingsWindow,
+    Language(crate::settings_state::Language),
+    Accent(theme::Accent),
     EditSlider(SliderId),
     Tab(crate::settings_state::Tab),
+    Shortcut(crate::settings_state::Tab),
     Logs,
     Repository,
     License,
@@ -253,6 +257,7 @@ impl PressFeedback {
 
 // Painting and hit testing use the same sampled toolbar layout.
 pub fn control_at(app: &App, x: i32, y: i32) -> Option<Control> {
+    if app.settings_ui.modern { return crate::settings_panel::window::control_at(app,x,y); }
     if app.launch.active() { return None; }
     if app.show_input_group_prompt { return input_group_prompt_hit(app,x,y).map(Control::Prompt); }
     if app.settings_ui.editor.is_some() {
@@ -1137,7 +1142,9 @@ pub fn process_rows(app: &App) -> Vec<(ProcessRow, String, String)> {
     let mut rows = Vec::new();
     if app.settings_ui.process_view==crate::settings_state::ProcessView::Rules {
         for (index,rule) in app.process_rules.iter().enumerate() {
-            rows.push((ProcessRow::Rule(index),rule.clone(),if rule.contains('/') {"完整路径"}else{"进程名"}.into()));
+            rows.push((ProcessRow::Rule(index),rule.clone(),if rule.contains('/') {
+                app.settings_ui.tr("完整路径","Full path")
+            }else{app.settings_ui.tr("进程名","Process name")}.into()));
         }
         return rows;
     }
@@ -1216,6 +1223,11 @@ pub fn draw_confirm(app:&App,fonts:&Fonts,ctx:&mut Ctx) {
 
 pub fn diag_rect(app: &App) -> R {
     let (width, height) = crate::settings_panel::available_size(app);
+    if app.settings_ui.modern {
+        let w=(width-20).clamp(1,780);
+        let h=(height-20).clamp(1,612);
+        return R {x:(width-w)/2,y:(height-h)/2,w,h};
+    }
     let w = 620.min((width - 16).max(1));
     let h = 620.min((height - 16).max(1));
     R {
@@ -1507,12 +1519,23 @@ fn render_region_inner(
     let sc = app.scale as f32;
     let (tr, pw, ph) = region_origin(app, x, y, x2, y2);
     let mut pm = Pixmap::new(pw, ph)?;
-    if app.settings_ui.window_size().is_some() {
-        if app.previewing_sidebars() || app.toolbar_ripple.active() {
+    if crate::settings_panel::window::desktop_preview(app).is_some() {
+        let mut ctx=Ctx{palette,pm:&mut pm,tr};
+        crate::settings_panel::window::preview::draw(app,fonts,&mut ctx,R{x,y,w,h});
+        return Some(pm);
+    }
+    if app.settings_ui.modern || app.settings_ui.window_size().is_some() {
+        let preview = app.previewing_sidebars();
+        let locate = !app.settings_ui.modern && app.toolbar_ripple.active();
+        if preview || locate {
             let mut ctx = Ctx { palette, pm: &mut pm, tr };
-            let progress = if app.previewing_sidebars() { 0.0 } else { app.sidebar_retract() };
+            let progress = if preview { 0.0 } else { app.sidebar_retract() };
+            let dirty = R { x, y, w: x2 - x, h: y2 - y };
             for right in [false, true] {
-                ripple::draw_toolbar(app, &mut ctx, right, progress);
+                if !locate && !overlaps(dirty, sidebar_preview_strip(app, right)) {
+                    continue;
+                }
+                if locate { ripple::draw_toolbar(app, &mut ctx, right, progress); }
                 draw_sidebar(app, fonts, &mut ctx, right, progress);
             }
         }
@@ -1750,9 +1773,26 @@ fn render_region_inner(
 pub fn draw_settings_window(
     app: &App, fonts: &Fonts, icon: Option<&Pixmap>, pixmap: &mut Pixmap, scale: f32,
 ) {
+    draw_settings_client(app, fonts, icon, pixmap, scale);
+    // On Win32 the system owns the non-client frame, including its corners.
+    if app.settings_ui.modern && !app.settings_ui.fluent.maximized && !cfg!(windows) {
+        crate::settings_panel::window::corners::clip(pixmap, scale);
+    }
+}
+
+/// X11 uses an opaque visual with a server-side shape. Keep its edge pixels
+/// opaque so premultiplied alpha cannot leave a dark fringe on light themes.
+pub(crate) fn draw_settings_client(
+    app: &App, fonts: &Fonts, icon: Option<&Pixmap>, pixmap: &mut Pixmap, scale: f32,
+) {
     let palette = app.palette();
     pixmap.fill(c(palette.paper));
     let mut ctx = Ctx { palette, pm: pixmap, tr: Transform::from_scale(scale, scale) };
+    if app.settings_ui.modern {
+        draw_settings(app, fonts, &mut ctx, icon);
+        ripple::draw_settings(app, &mut ctx);
+        return;
+    }
     if app.settings_open {
         draw_settings(app, fonts, &mut ctx, icon);
     }
@@ -1853,6 +1893,20 @@ fn draw_sidebar_shell(app: &App, ctx: &mut Ctx, sb: R, held: bool, right: bool) 
         }
         ctx.stroke_line((cx - grip, y as f32), (cx + grip, y as f32), grip_ink, 2.0);
     }
+}
+
+/// Draw a complete, expanded toolbar using its current buttons and state.
+/// Only the view transform changes. Nothing is moved on the desktop.
+pub(crate) fn draw_settings_sidebar(app: &App, fonts: &Fonts, ctx: &mut Ctx, right: bool, target: R) {
+    let source = expanded_sidebar_rect(app, right);
+    let zoom = target.h as f32 / source.h.max(1) as f32;
+    let tr = ctx.tr;
+    ctx.tr = tr
+        .pre_translate(target.x as f32, target.y as f32)
+        .pre_scale(zoom, zoom)
+        .pre_translate(-source.x as f32, -source.y as f32);
+    draw_sidebar(app, fonts, ctx, right, 0.0);
+    ctx.tr = tr;
 }
 
 fn draw_launch_sidebar(app: &App, fonts: &Fonts, ctx: &mut Ctx, right: bool) {

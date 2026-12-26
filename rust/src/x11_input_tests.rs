@@ -33,6 +33,15 @@ fn platform(refresh: bool) -> X11Plat {
     plat
 }
 
+#[test]
+#[ignore = "requires an isolated Xvfb server"]
+fn bilingual_settings_use_a_managed_x11_window() {
+    let _guard=SERVER.lock().unwrap();
+    let (mut rt,app,_)=crate::navigation_tests::fixture(false);
+    rt.backend=Box::new(platform(false));
+    crate::navigation_tests::exercise_native_settings(rt,app,true);
+}
+
 fn input_rects(plat: &X11Plat) -> Vec<(i16, i16, u16, u16)> {
     shape::get_rectangles(&plat.x11.conn, plat.win, SK::INPUT)
         .unwrap()

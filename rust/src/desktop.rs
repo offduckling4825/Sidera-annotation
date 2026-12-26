@@ -60,6 +60,18 @@ mod tests {
     }
 
     #[test]
+    fn relaunch_only_marks_the_modern_settings_window_across_outputs() {
+        let mut desktop = fixture();
+        let owner = &mut desktop.outputs.get_mut("projector").unwrap().app;
+        owner.settings_ui.modern = true;
+        owner.settings_open = true;
+        desktop.notify_relaunch();
+        assert!(desktop.outputs["projector"].app.settings_ui.ripple.active());
+        assert!(!desktop.outputs["laptop"].app.settings_ui.ripple.active());
+        assert!(desktop.outputs.values().all(|o| !o.app.toolbar_ripple.active()));
+    }
+
+    #[test]
     fn tray_settings_reuses_the_panel_on_the_projector() {
         let mut desktop = fixture();
         desktop.outputs.get_mut("projector").unwrap().app.settings_open = true;
@@ -240,6 +252,41 @@ mod tests {
     }
 
     #[test]
+    fn detaching_the_settings_display_preserves_preferences_but_drops_the_view() {
+        let mut desktop = fixture();
+        let local = &mut desktop.outputs.get_mut("projector").unwrap().app;
+        local.settings_ui.preferences.enabled = true;
+        local.settings_ui.modern = true;
+        local.settings_ui.fluent.position = Some(50);
+        local.process_block_open = true;
+        local.process_input_active = true;
+        local.show_diag = true;
+        local.confirm_quit = true;
+        desktop.remove("projector");
+        let saved = &desktop.detached.back().unwrap().1;
+        assert!(saved.settings_ui.preferences.enabled);
+        assert!(!saved.settings_ui.modern && saved.settings_ui.fluent.position.is_none());
+        assert!(!saved.preferences_visible() && !saved.process_input_active);
+        assert!(!saved.show_diag && !saved.confirm_quit);
+    }
+
+    #[test]
+    fn settings_preferences_sync_but_open_windows_keep_their_navigation() {
+        use crate::settings_state::{Language, Tab, WindowPreferences};
+        let mut desktop = fixture();
+        let prefs = WindowPreferences { enabled: true, language: Language::English };
+        let state = &mut desktop.outputs.get_mut("laptop").unwrap().app.settings_ui;
+        state.preferences = prefs;
+        state.modern = true;
+        state.start_page();
+        desktop.synchronize("laptop");
+        let target = &desktop.outputs["projector"].app.settings_ui;
+        assert_eq!(target.preferences, prefs);
+        assert!(!target.modern && !target.english());
+        assert_eq!(target.tab, Tab::Appearance);
+    }
+
+    #[test]
     fn developer_options_sync_across_outputs_without_unlocking_other_windows() {
         let mut desktop = fixture();
         let source = &mut desktop.outputs.get_mut("laptop").unwrap().app;
@@ -334,6 +381,7 @@ struct Controls {
     drawing_tools: bool, saved_drawing_tools: bool,
     page: i32, color: usize, pen: usize, eraser: usize, wps: bool, wps_test: bool, linked_show: bool,
     alpha: u8, scale: f64, toolbar_fade: app::ToolbarFade, toolbar_icons_only: bool,
+    settings_preferences: crate::settings_state::WindowPreferences,
     sidebar_expand_minutes: u32,
     sidebar_startup_position: u8,
     classroom_timer_enabled: bool,
@@ -354,6 +402,7 @@ impl Controls {
             color: app.cur_color, pen: app.cur_pen, eraser: app.cur_eraser,
             wps: app.wps_debug, wps_test: app.wps_test_mode, alpha: app.sidebar_alpha, scale: app.sb_scale,
             toolbar_fade: app.toolbar_fade,
+            settings_preferences: app.settings_ui.preferences,
             toolbar_icons_only: app.toolbar_icons_only,
             x11_writing: app.x11_writing,
             linked_show: app.wps_debug && app.wps_connected && app.wps_real_pos > 0,
@@ -416,6 +465,7 @@ impl Controls {
             a.presentation_fade.reset();
         }
         a.settings_ui.recent.clone_from(&self.recent_colors);
+        a.settings_ui.preferences = self.settings_preferences;
         a.large_touch_threshold = self.threshold; a.large_erase_scale10 = self.erase_scale;
         a.pen_tap = self.pen_tap;
         crate::apply_input_shape(&output.rt, a);
@@ -471,10 +521,19 @@ impl Desktop {
 
     pub fn remove(&mut self, id: &str) {
         if let Some(mut output) = self.outputs.remove(id) {
+            // Detached outputs keep their ink, never a live toplevel or a
+            // half-finished interaction that could block input on reconnect.
+            crate::settings_window::close(&output.rt,&mut output.app,&mut output.ip);
             crate::cancel_input(&output.rt, &mut output.app, &mut output.ip);
             output.app.launch.finish();
             output.app.presentation_fade.reset();
             output.app.settings_open = false;
+            output.app.settings_ui.modern = false;
+            *output.app.settings_ui.fluent = Default::default();
+            output.app.process_block_open = false;
+            output.app.process_input_active = false;
+            output.app.confirm_quit = false;
+            output.app.show_diag = false;
             output.app.settings_ui.dialog = None;
             output.app.settings_ui.picker = None;
             output.app.settings_ui.editor = None;
@@ -717,6 +776,12 @@ impl Desktop {
     fn notify_relaunch(&mut self) {
         if self.starting { return; }
         let now = app::now_ms();
+        // The settings toplevel belongs to one output. A second launch should
+        // not flash the rails on the projector when it is on the laptop.
+        if let Some(owner) = self.outputs.values_mut().find(|o| o.app.modern_settings_open()) {
+            if !owner.launch_pending { crate::notify_relaunch_at(&owner.rt, &mut owner.app, now); }
+            return;
+        }
         for output in self.outputs.values_mut() {
             if output.launch_pending { continue; }
             crate::notify_relaunch_at(&output.rt, &mut output.app, now);

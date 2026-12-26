@@ -78,6 +78,260 @@ fn small_settings_page_buttons_wheel_and_done_use_the_real_input_path() {
     assert_eq!(keys.get(), 0);
 }
 
+fn modern_render(rt:&Rt,app:&mut App) {
+    app.settings_ui.tab_at=0;
+    app.settings_ui.opened_at=0;
+    app.settings_ui.overlay_at=0;
+    let (w,h)=settings_panel::available_size(app);
+    let mut pixmap=Pixmap::new(w as u32,h as u32).unwrap();
+    ui::draw_settings_window(app,&rt.fonts,None,&mut pixmap,1.0);
+}
+
+fn tap_window(rt:&Rt,app:&mut App,ip:&mut Ip,action:settings_panel::window::Action){
+    modern_render(rt,app);
+    let b=app.settings_ui.fluent.map.borrow().find(action).unwrap_or_else(||panic!("missing {action:?} on {:?}",app.settings_ui.tab)).visible;
+    tap_at(rt,app,ip,b);
+}
+
+fn tap_at(rt:&Rt,app:&mut App,ip:&mut Ip,r:R){
+    let (x,y)=(r.x+r.w/2,r.y+r.h/2);
+    on_press(rt,app,ip,None,x,y,1);
+    on_release(rt,app,ip,None,x,y,1);
+}
+
+#[test]
+fn classic_appearance_refreshes_both_edges_during_toolbar_adjustments() {
+    let (rt, mut app, keys) = fixture(false);
+    app.configure_geometry(1280, 800, 1.0);
+    app.settings_open = true;
+    app.settings_ui.start_page();
+    let mut ip = Ip::default();
+    for id in [ui::SliderId::Alpha, ui::SliderId::Scale] {
+        let s = ui::settings_sliders(&app).into_iter().find(|s| s.id == id).unwrap();
+        let (x, y) = (s.track.x + s.track.w, s.track.y);
+        on_press(&rt, &mut app, &mut ip, None, x, y, 1);
+        assert_eq!(ip.slider, Some(id));
+        rt.begin_batch();
+        on_motion(&rt, &mut app, &mut ip, s.track.x, y);
+        for right in [false, true] {
+            assert!(rt.dirty.borrow().contains(&ui::sidebar_preview_strip(&app, right)));
+        }
+        on_release(&rt, &mut app, &mut ip, None, s.track.x, y, 1);
+        assert!(app.previewing_sidebars());
+    }
+    assert_eq!((app.sidebar_alpha, app.sb_scale), (30, 0.5));
+    assert_eq!(keys.get(), 0);
+}
+
+#[test]
+fn desktop_preview_is_a_draft_and_never_dispatches_toolbar_actions() {
+    use settings_panel::window::{Action,desktop_preview};
+    let (rt,mut app,keys)=fixture(false);
+    app.configure_geometry(1024,764,1.0);
+    app.settings_open=true;
+    app.settings_ui.modern=true;
+    app.settings_ui.tab=settings_state::Tab::Appearance;
+    let mut ip=Ip::default();
+    for (right,end,expected) in [(false,0,0),(true,764,100)]{
+        app.set_sidebar_startup_position(50);
+        app.move_sidebar_to(35,app.sb_height());
+        let before=(app.sb_y,app.mode);
+        assert!(desktop_preview(&app).is_none());
+        tap_window(&rt,&mut app,&mut ip,Action::Preview);
+        let d=desktop_preview(&app).expect("separate desktop preview");
+        let rail=d.rails[usize::from(right)];
+        let (x,y)=(rail.x+rail.w/2,rail.y+rail.h/2);
+        assert!(point_input_ok(&app,x,y)&&point_input_ok(&app,d.cancel.x,d.cancel.y));
+        assert!(!point_input_ok(&app,app.screen_w/2,1));
+        on_press(&rt,&mut app,&mut ip,None,x,y,1);
+        on_motion(&rt,&mut app,&mut ip,x,end);
+        on_release(&rt,&mut app,&mut ip,None,x,end,1);
+        assert_eq!(app.settings_ui.fluent.position,Some(expected));
+        assert_eq!(app.sidebar_startup_position,50);
+        assert_eq!((app.sb_y,app.mode),before);
+        let d=desktop_preview(&app).unwrap();
+        assert_eq!(d.rails[0].y,d.rails[1].y);
+        assert_eq!(d.rails[0].y,if right{d.travel}else{0});
+        tap_at(&rt,&mut app,&mut ip,if right{d.apply}else{d.cancel});
+        assert!(desktop_preview(&app).is_none());
+        if right{assert_eq!(app.sidebar_startup_position,100);assert_eq!(app.sb_y,app.screen_h-app.sidebar_position_height());}
+        else{assert_eq!(app.sidebar_startup_position,50);assert_eq!((app.sb_y,app.mode),before);}
+        assert!(ip.slider.is_none()&&app.settings_ui.fluent.press.is_none());
+        assert_eq!(keys.get(),0);
+        assert!(!app.whiteboard&&!app.show_diag);
+    }
+}
+
+#[test]
+fn settings_language_applies_to_diagnostics_only_while_using_the_window() {
+    let (rt, mut app, _) = fixture(false);
+    app.settings_ui.modern = true;
+    handle_settings_hit(&rt, &mut app, SetHit::Language(settings_state::Language::English));
+    let info = collect_system_info(&rt, &app);
+    assert!(info.contains("Display backend:") && info.contains("Renderer:") && info.contains("WPS mode:"));
+    app.settings_ui.modern = false;
+    assert!(collect_system_info(&rt, &app).contains("显示后端:"));
+}
+
+#[cfg(unix)]
+pub(crate) fn exercise_native_settings(rt: Rt, mut app: App, x11: bool) {
+    use settings_state::{Language, Tab};
+    use settings_window::Window;
+    use settings_panel::window::{Action,Zone};
+    use std::time::{Duration, Instant};
+
+    fn tap(rt: &Rt, app: &mut App, ip: &mut Ip, hit: SetHit) {
+        if app.settings_ui.modern {
+            tap_window(rt,app,ip,Action::Set(hit));
+            return;
+        }
+        let (_, b) = ui::settings_controls(app)
+            .into_iter()
+            .find(|(h, _)| *h == hit)
+            .unwrap_or_else(|| panic!("missing {hit:?} on {:?}", app.settings_ui.tab));
+        let (x, y) = (b.x + b.w / 2, b.y + b.h / 2);
+        assert_eq!(ui::control_at(app, x, y), Some(ui::Control::Setting(hit)));
+        on_press(rt, app, ip, None, x, y, 1);
+        on_release(rt, app, ip, None, x, y, 1);
+    }
+
+    fn present(rt: &Rt, app: &mut App, ip: &mut Ip, title: &str) {
+        let deadline = Instant::now() + Duration::from_secs(6);
+        loop {
+            settings_window::poll(rt, app, ip, None);
+            rt.flush_dirty(app);
+            let w = app.settings_ui.window.as_ref().expect("window stays open");
+            if w.presented(title) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "window never presented {title}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    let mut ip = Ip::default();
+    app.configure_geometry(1280, 800, 1.0);
+    open_settings(&rt, &mut app);
+    assert!(app.settings_ui.window.is_none() && !app.settings_ui.modern);
+    tap(&rt, &mut app, &mut ip, SetHit::Tab(Tab::Experimental));
+    tap(&rt, &mut app, &mut ip, SetHit::SettingsWindow);
+    assert!(app.settings_ui.preferences.enabled && !app.settings_ui.modern);
+    tap(&rt, &mut app, &mut ip, SetHit::Done);
+    app.settings_ui.closing_at -= 130;
+    tick_shared(
+        &rt,
+        &mut app,
+        &mut ip,
+        None,
+        &WpsUpdate { connected: false, events: vec![] },
+        &mut Timers::new(),
+        false,
+    );
+    open_settings(&rt, &mut app);
+    assert!(app.settings_ui.modern);
+    assert_eq!(app.settings_ui.tab, Tab::Home);
+    assert_eq!(matches!(&**app.settings_ui.window.as_ref().unwrap(), Window::X11(_)), x11);
+    assert!(!point_input_ok(&app, 20, 20));
+    present(&rt, &mut app, &mut ip, "Sidera 设置");
+    tap(&rt, &mut app, &mut ip, SetHit::Language(Language::English));
+    present(&rt, &mut app, &mut ip, "Sidera Settings");
+    tap(&rt,&mut app,&mut ip,SetHit::Tab(Tab::General));
+    modern_render(&rt,&mut app);
+    app.settings_ui.fluent.scroll(Zone::Main,i32::MAX,false);
+    let timer = app.classroom_timer_enabled;
+    tap(&rt, &mut app, &mut ip, SetHit::ClassroomTimer);
+    assert_ne!(timer, app.classroom_timer_enabled);
+    tap(&rt, &mut app, &mut ip, SetHit::Tab(Tab::Appearance));
+    assert_eq!(app.settings_ui.tab, Tab::Appearance);
+    assert!(!app.previewing_sidebars());
+    let blank = ui::render_region(&app, &rt.fonts, None, 0, 0, app.screen_w, app.screen_h).unwrap();
+    assert!(blank.data().iter().all(|v| *v == 0), "no desktop preview");
+    modern_render(&rt,&mut app);
+    // The live samples are painted on the desktop, never on the settings
+    // surface. Check the pixels and the input region on both native backends.
+    let edges = [false, true].map(|right| ui::sidebar_preview_strip(&app, right));
+    let coverage = |app: &App| edges.map(|r| {
+        let tile = ui::render_region(app, &rt.fonts, None, r.x, r.y, r.w, r.h).unwrap();
+        tile.pixels().iter().map(|p| u64::from(p.alpha())).sum::<u64>()
+    });
+    rt.begin_batch();
+    notify_relaunch(&rt, &mut app);
+    assert!(app.settings_ui.ripple.active() && !app.toolbar_ripple.active());
+    assert_eq!(app.settings_ui.tab, Tab::Appearance);
+    assert_eq!(rt.dirty_len(), 0, "a relaunch only invalidates the settings window");
+    assert_eq!(coverage(&app), [0, 0]);
+    rt.flush_dirty(&app);
+    for id in [ui::SliderId::Alpha, ui::SliderId::Scale] {
+        let r = app.settings_ui.fluent.map.borrow().find(Action::Slide(id)).unwrap().visible;
+        let y = r.y + r.h / 2;
+        rt.begin_batch();
+        on_press(&rt, &mut app, &mut ip, None, r.x + r.w - 1, y, 1);
+        assert_eq!(*rt.dirty.borrow(), edges);
+        let high = coverage(&app);
+        rt.flush_dirty(&app);
+        on_motion(&rt, &mut app, &mut ip, r.x, y);
+        assert_eq!(*rt.dirty.borrow(), edges);
+        let low = coverage(&app);
+        for (i, edge) in edges.iter().enumerate() {
+            assert!(low[i] > 0 && low[i] < high[i], "{id:?}: {low:?} vs {high:?}");
+            assert!(!point_input_ok(&app, edge.x + edge.w / 2, edge.h / 2));
+        }
+        rt.flush_dirty(&app);
+        on_release(&rt, &mut app, &mut ip, None, r.x, y, 1);
+        assert_eq!(*rt.dirty.borrow(), edges);
+        assert_eq!(coverage(&app), [0, 0]);
+        rt.flush_dirty(&app);
+    }
+    app.settings_ui.fluent.scroll(Zone::Main,i32::MAX,false);
+    tap_window(&rt,&mut app,&mut ip,Action::Preview);
+    let d=settings_panel::window::desktop_preview(&app).unwrap();
+    rt.flush_dirty(&app);
+    settings_window::poll(&rt,&mut app,&mut ip,None);
+    assert!(app.settings_ui.window.is_some());
+    tap_at(&rt,&mut app,&mut ip,d.cancel);
+    present(&rt,&mut app,&mut ip,"Sidera Settings");
+    assert!(app.settings_ui.fluent.position.is_none());
+    app.settings_ui.fluent.scroll_to(Zone::Main,0,false);
+    open_settings(&rt, &mut app);
+    assert_eq!(app.settings_ui.tab, Tab::Appearance);
+    tap(&rt, &mut app, &mut ip, SetHit::ThemeAccent);
+    assert!(app.settings_ui.picker.is_some());
+    assert!(text_input_key(&rt, &mut app, value_input::Key::Escape));
+    assert_eq!(app.settings_ui.closing_at, 0);
+    app.settings_ui.overlay_closing_at -= 130;
+    tick_shared(
+        &rt,
+        &mut app,
+        &mut ip,
+        None,
+        &WpsUpdate { connected: false, events: vec![] },
+        &mut Timers::new(),
+        false,
+    );
+    assert!(app.settings_ui.picker.is_none());
+    tap(&rt, &mut app, &mut ip, SetHit::Tab(Tab::Experimental));
+    tap(&rt, &mut app, &mut ip, SetHit::SettingsWindow);
+    assert!(app.settings_ui.modern && !app.settings_ui.preferences.enabled);
+    assert!(text_input_key(&rt, &mut app, value_input::Key::Escape));
+    assert_eq!(app.settings_ui.closing_at,0);
+    tap_window(&rt,&mut app,&mut ip,Action::Close);
+    assert!(app.settings_ui.closing_at>0);
+    app.settings_ui.closing_at -= 180;
+    tick_shared(
+        &rt,
+        &mut app,
+        &mut ip,
+        None,
+        &WpsUpdate { connected: false, events: vec![] },
+        &mut Timers::new(),
+        false,
+    );
+    assert!(app.settings_ui.window.is_none() && !app.settings_ui.modern);
+    open_settings(&rt, &mut app);
+    assert_eq!(app.settings_ui.tab, Tab::Appearance);
+    assert!(app.settings_ui.window.is_none() && !app.settings_ui.english());
+}
+
 #[test]
 fn disconnected_link_uses_available_direct_keyboard() {
     for direct_keys in [false, true] {
@@ -3204,6 +3458,32 @@ fn relaunch_marks_both_toolbars_without_toggling_or_expanding_them() {
         assert!(!app.toolbar_ripple.advance(start + 900));
         assert!(!app.animating());
     }
+}
+
+#[test]
+fn relaunch_while_modern_settings_are_open_keeps_the_desktop_clear() {
+    let (rt, mut app, _) = ui_fixture();
+    app.settings_ui.modern = true;
+    app.settings_ui.start_page();
+    app.settings_open = true;
+    app.settings_ui.show_dialog(settings_state::Dialog::Developer);
+    // An earlier relaunch can still be animating when the window opens.
+    app.toolbar_ripple.start(0);
+    let blank = |app: &App| ui::render_region(app, &rt.fonts, None, 0, 0, app.screen_w, app.screen_h)
+        .unwrap().data().iter().all(|byte| *byte == 0);
+    assert!(blank(&app));
+    for now in [100, 250] {
+        notify_relaunch_at(&rt, &mut app, now);
+        assert!(app.settings_ui.ripple.active() && !app.toolbar_ripple.active());
+        assert_eq!(app.settings_ui.dialog, Some(settings_state::Dialog::Developer));
+        assert!(blank(&app));
+    }
+    app.settings_open = false;
+    app.process_block_open = true;
+    app.settings_ui.ripple = Default::default();
+    notify_relaunch_at(&rt, &mut app, 400);
+    assert!(app.settings_ui.ripple.active() && !app.toolbar_ripple.active());
+    assert!(blank(&app));
 }
 
 #[test]

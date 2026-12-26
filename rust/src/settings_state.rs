@@ -13,17 +13,44 @@ pub(crate) fn repository_slug() -> &'static str {
     REPOSITORY.strip_prefix("https://github.com/").unwrap_or(REPOSITORY)
 }
 
+/// These preferences are shared across displays. The active window keeps
+/// its own layout until it closes, even if the experiment is turned off.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Tab { #[default] Appearance, Addins, General, Experimental, Developer, About }
+pub struct WindowPreferences {
+    pub enabled: bool,
+    pub language: Language,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Language {
+    #[default]
+    Chinese,
+    English,
+}
+
+impl Language {
+    pub fn key(self) -> &'static str {
+        match self { Self::Chinese => "zh", Self::English => "en" }
+    }
+
+    pub fn from_key(key: &str) -> Self {
+        match key { "en" => Self::English, _ => Self::Chinese }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tab { #[default] Appearance, Addins, General, Experimental, Developer, About, Home }
 impl Tab {
     pub const ALL: [Self; 6] = [Self::General, Self::Appearance, Self::Addins, Self::Experimental, Self::Developer, Self::About];
-    pub fn index(self) -> usize { Self::ALL.iter().position(|t| *t == self).unwrap_or(0) }
-    pub fn label(self) -> &'static str { match self { Self::Appearance => "外观", Self::Addins => "加载项", Self::General => "常规", Self::Experimental => "实验性功能", Self::Developer => "开发者选项", Self::About => "关于" } }
+    pub const WINDOW: [Self; 7] = [Self::Home, Self::General, Self::Appearance, Self::Addins, Self::Experimental, Self::Developer, Self::About];
+    pub fn index(self) -> usize { Self::ALL.iter().position(|t| *t == self).unwrap_or(Self::ALL.len()) }
+    pub fn label(self) -> &'static str { match self { Self::Home => "首页", Self::Appearance => "外观", Self::Addins => "加载项", Self::General => "常规", Self::Experimental => "实验性功能", Self::Developer => "开发者选项", Self::About => "关于" } }
     pub fn subtitle(self) -> &'static str { match self {
+        Self::Home => "课堂常用设置",
         Self::Appearance => "让颜色与工具栏适合你的课堂",
         Self::Addins => "修改不当可能导致 WPS 联动异常",
         Self::General => "启动、显示与课堂工具",
-        Self::Experimental => "默认关闭，仅在有需要时开启",
+        Self::Experimental => "各项默认关闭，可单独开启",
         Self::Developer => "调整手掌擦除和画笔面板的轻点判定",
         Self::About => "一起把课堂工具做得更好",
     } }
@@ -33,19 +60,19 @@ impl Tab {
 pub enum Dialog { Addins, Developer, Register, Remove, ClearLogs }
 impl Dialog {
     pub fn title(self) -> &'static str { match self {
-        Self::Developer => "进入开发者选项？",
+        Self::Developer => "要打开开发者选项吗？",
         Self::Addins => "可能导致 WPS 联动异常", Self::Register => "重新登记 WPS 加载项？",
         Self::Remove => "清除 WPS 加载项？", Self::ClearLogs => "清空运行日志？",
     } }
     pub fn body(self) -> &'static str { match self {
-        Self::Developer => "手掌识别阈值过低，手指书写时可能触发擦除。\n轻点容差过大，关闭画笔面板时可能漏掉短笔画。\n点数值右侧的重置按钮，可恢复该项的默认值。",
+        Self::Developer => "手掌擦除太灵敏，手指写字时容易误擦。\n轻点范围太大，关闭画笔面板时可能漏掉短笔画。",
         Self::Addins => "不当修改加载项登记，可能影响 WPS 连接、翻页与放映同步。联动正常时无需修改。",
         Self::Register => "将重新写入 Sidera 的加载项登记，用于修复 WPS 联动。操作不当可能影响连接与放映同步；不会修改课件内容。",
         Self::Remove => "清除后，WPS 页码与放映联动将停止，屏幕批注仍可使用。可通过“重新登记”恢复；不会删除课件。",
         Self::ClearLogs => "将删除已有的运行日志，无法撤回。\n诊断功能、批注和个人设置不受影响。",
     } }
     pub fn action(self) -> &'static str { match self {
-        Self::Developer => "继续",
+        Self::Developer => "打开",
         Self::Addins => "了解风险，继续", Self::Register => "重新登记", Self::Remove => "确认清除", Self::ClearLogs => "清空日志",
     } }
     pub fn destructive(self) -> bool { matches!(self, Self::Remove | Self::ClearLogs) }
@@ -95,6 +122,11 @@ pub fn ease(start: i64, duration: i64) -> f32 {
 
 #[derive(Default)]
 pub struct State {
+    pub preferences: WindowPreferences,
+    /// Active only for the lifetime of a redesigned native window.
+    pub modern: bool,
+    /// Local to this settings window. Never synchronized to other monitors.
+    pub(crate) fluent: Box<crate::settings_panel::window::WindowUi>,
     #[cfg(unix)]
     pub(crate) window: Option<std::rc::Rc<crate::settings_window::Window>>,
     #[cfg(windows)]
@@ -135,6 +167,45 @@ pub struct State {
     pub tile: std::cell::RefCell<Option<tiny_skia::Pixmap>>,
 }
 impl State {
+    #[cfg(windows)]
+    pub fn preview_on_desktop(&self) -> bool {
+        self.modern && self.fluent.position.is_some()
+    }
+
+    #[cfg(windows)]
+    pub fn end_window_session(&mut self) {
+        *self.fluent = Default::default();
+        self.modern = false;
+    }
+
+    pub fn start_page(&mut self) {
+        if self.modern {
+            *self.fluent = Default::default();
+        }
+        self.tab = if self.modern { Tab::Home } else { Tab::Appearance };
+        self.tab_at = 0;
+        self.nav_from = self.nav_position();
+    }
+    pub fn english(&self) -> bool {
+        self.modern && self.preferences.language == Language::English
+    }
+    pub fn tr<'a>(&self, zh: &'a str, en: &'a str) -> &'a str {
+        if self.english() { en } else { zh }
+    }
+    pub fn title(&self) -> &'static str {
+        if self.modern {
+            self.tr("Sidera 设置", "Sidera Settings")
+        } else {
+            "Sidera · 偏好设置"
+        }
+    }
+    pub fn default_size(&self) -> (i32, i32) {
+        if self.modern {
+            (1024, 764)
+        } else {
+            (860, 620)
+        }
+    }
     pub fn window_size(&self) -> Option<(i32, i32)> {
         #[cfg(unix)]
         if let Some(window) = &self.window {
@@ -146,7 +217,14 @@ impl State {
         }
         None
     }
-    pub fn nav_position(&self) -> f32 { self.nav_from + (self.tab.index() as f32 - self.nav_from) * ease(self.tab_at, 210) }
+    pub fn nav_position(&self) -> f32 {
+        let index = if self.modern {
+            Tab::WINDOW.iter().position(|tab| *tab == self.tab).unwrap_or(0)
+        } else {
+            self.tab.index()
+        };
+        self.nav_from + (index as f32 - self.nav_from) * ease(self.tab_at, 210)
+    }
     pub fn select(&mut self, tab: Tab) { self.nav_from = self.nav_position(); self.tab = tab; self.tab_at = now_ms(); }
     pub fn modal(&self) -> bool { self.dialog.is_some() || self.picker.is_some() || self.editor.is_some() }
     pub fn show_dialog(&mut self, dialog: Dialog) { self.dialog = Some(dialog); self.overlay_at = now_ms(); self.overlay_closing_at = 0; }
@@ -184,6 +262,11 @@ impl State {
     }
     pub fn animating(&self) -> bool {
         let now = now_ms();
+        if self.modern && (self.fluent.animating(now)
+            || (self.tab_at > 0 && now - self.tab_at <= 620)
+            || (self.overlay_at > 0 && now - self.overlay_at <= 270)) {
+            return true;
+        }
         [self.tab_at, self.opened_at, self.overlay_at, self.overlay_closing_at, self.closing_at]
             .iter().any(|start| *start > 0 && now - *start <= 230)
             // Scrolling finishes at 140ms; stop repainting immediately after.

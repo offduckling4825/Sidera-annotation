@@ -8,6 +8,7 @@ pub mod app;
 pub mod classroom_timer;
 pub mod settings_state;
 pub mod settings_panel;
+mod settings_input;
 pub mod value_input;
 pub mod backend;
 pub mod bridge_http;
@@ -313,6 +314,10 @@ impl Rt {
     }
     /// 请求重绘一个区域：批处理模式下只登记脏区，否则立即渲染
     pub fn redraw(&self, app: &App, r: R) {
+        if app.settings_ui.modern && app.settings_ui.fluent.position.is_some() {
+            self.redraw_overlay(app, r);
+            return;
+        }
         #[cfg(unix)]
         if let Some(window) = &app.settings_ui.window {
             let full = r.x == 0 && r.y == 0 && r.w >= app.screen_w && r.h >= app.screen_h;
@@ -341,13 +346,18 @@ impl Rt {
         }
         self.redraw_overlay(app, r);
     }
+    /// Paint both desktop edges independently of the settings window. The
+    /// fixed-width strips also clear the old footprint when shrinking or hiding.
+    fn redraw_sidebar_previews(&self, app: &App) {
+        for right in [false, true] {
+            self.redraw_overlay(app, ui::sidebar_preview_strip(app, right));
+        }
+    }
     #[cfg(unix)]
     fn redraw_settings_window(&self, app: &App, window: &settings_window::Window, sidebar_preview_dirty: bool) {
         window.invalidate();
-        if sidebar_preview_dirty {
-            for right in [false, true] {
-                self.redraw_overlay(app, ui::sidebar_preview_strip(app, right));
-            }
+        if sidebar_preview_dirty && !app.settings_ui.modern {
+            self.redraw_sidebar_previews(app);
         }
         if !self.batching.get() {
             window.paint(self, app);
@@ -362,6 +372,9 @@ impl Rt {
         #[cfg(windows)]
         if app.settings_ui.window_size().is_some() {
             app.settings_ui.native_dirty.set(true);
+            if sidebar_preview_dirty && !app.settings_ui.modern {
+                self.redraw_sidebar_previews(app);
+            }
             return;
         }
         let _ = sidebar_preview_dirty;
@@ -537,6 +550,11 @@ fn whiteboard_input(app: &App) -> bool {
 
 pub fn apply_input_shape(rt: &Rt, app: &App) {
     rt.backend.set_whiteboard_input(whiteboard_input(app));
+    if let Some(preview) = settings_panel::window::desktop_preview(app) {
+        let regions: Vec<_> = preview.regions().into_iter().filter_map(|r| rect_of(app, r, 0)).collect();
+        rt.set_input_region(&regions, false);
+        return;
+    }
     if app.settings_ui.window_size().is_some() {
         rt.set_input_region(&[], false);
         return;
@@ -689,6 +707,11 @@ fn over_sidebar(app: &App, x: i32, y: i32) -> bool { sidebar_at(app, x, y).is_so
 
 /// 悬停和起笔时，只有可见的侧栏接收操作。
 pub fn over_ui(app: &App, x: i32, y: i32) -> bool {
+    // The preview uses screen coordinates. Its right rail may lie entirely
+    // outside the hidden settings window's logical rectangle.
+    if app.settings_ui.modern && app.settings_ui.fluent.position.is_some() {
+        return point_input_ok(app, x, y);
+    }
     over_sidebar(app, x, y) || over_fixed_ui(app, x, y)
 }
 
@@ -744,6 +767,9 @@ pub fn dismiss_capture(app: &App) -> bool {
 /// 该逻辑坐标是否属于覆盖层“可交互”区域（与 apply_input_shape 一致）。
 /// evdev 是全局读取，需要用它模拟输入区域，实现光标模式下的点击穿透。
 pub fn point_input_ok(app: &App, x: i32, y: i32) -> bool {
+    if let Some(preview) = settings_panel::window::desktop_preview(app) {
+        return preview.regions().iter().any(|r| r.contains(x, y));
+    }
     if app.settings_ui.window_size().is_some() {
         return false;
     }
@@ -1024,6 +1050,10 @@ fn commit_page_picker(rt: &Rt, app: &mut App, wps: Option<&WpsBridge>) {
 }
 
 pub fn on_scroll(rt: &Rt, app: &mut App, ip: &Ip, x: i32, y: i32, pages: f64) {
+    if app.settings_ui.modern {
+        settings_input::scroll(rt, app, x, y, pages);
+        return;
+    }
     if pages.is_finite() && pages != 0.0 { wake_toolbar_at(rt, app, x, y); }
     if app.show_input_group_prompt || app.settings_ui.modal() || app.confirm_quit || ip.pending_ui.is_some()
         || ip.slider.is_some() || ip.dragging || ip.panel_scroll.is_some() || ip.picker_drag.is_some() { return; }
@@ -1213,91 +1243,116 @@ fn do_screenshot(rt: &Rt, app: &App, wps: Option<&WpsBridge>) {
 }
 
 pub fn collect_system_info(rt: &Rt, app: &App) -> String {
-    let mut s = String::new();
+    use std::fmt::Write;
+    let ui = &app.settings_ui;
+    let mut out = String::new();
+    let mut field = |zh: &str, en: &str, value: &str| {
+        let _ = writeln!(out, "{}: {value}", ui.tr(zh, en));
+    };
+    let availability = |ok| if ok { ui.tr("可用", "Available") } else { ui.tr("不可用", "Unavailable") };
+    let yes_no = |ok| if ok { ui.tr("是", "Yes") } else { ui.tr("否", "No") };
     if let Ok(os) = std::fs::read_to_string("/etc/os-release") {
-        for line in os.lines() {
-            if let Some(v) = line.strip_prefix("PRETTY_NAME=") {
-                s.push_str(&format!("系统: {}\n", v));
-            }
+        if let Some(name) = os.lines().find_map(|line| line.strip_prefix("PRETTY_NAME=")) {
+            field("系统", "System", name);
         }
     }
-    s.push_str(&format!("架构: {}\n", std::env::consts::ARCH));
-    s.push_str(&format!(
-        "XDG_SESSION_TYPE: {}\n",
-        std::env::var("XDG_SESSION_TYPE").unwrap_or_default()
-    ));
-    s.push_str(&format!(
-        "DISPLAY: {}\n",
-        std::env::var("DISPLAY").unwrap_or_default()
-    ));
-    s.push_str(&format!(
-        "合成器: {}\n",
-        if rt.has_compositor() { "有" } else { "无" }
-    ));
-    s.push_str(&format!("显示后端: {}\n", rt.backend.description()));
-    s.push_str(&format!("渲染: {}\n", rt.backend.render_info()));
-    s.push_str(&format!("直接翻页按键: {}\nCtrl+Shift+D: {}\n",
-        if rt.backend.can_inject_keys_without_prompt() { "可用" } else { "需要授权或不支持" },
-        if app.hotkey_ok { "可用" } else { "不可用" }));
-    #[cfg(unix)]
-    s.push_str(&format!("WPS 画笔快捷键: {}\n", if keyboard_evdev::active() {
-        "evdev 键盘监听"
-    } else {
-        "evdev 不可用（X11 尝试抓取回退）"
-    }));
-    s.push_str(&format!(
-        "点击区域控制: {}\n",
-        if rt.shape_available() {
-            "可用"
+    field("架构", "Architecture", std::env::consts::ARCH);
+    for key in ["XDG_SESSION_TYPE", "DISPLAY"] {
+        field(key, key, &std::env::var(key).unwrap_or_default());
+    }
+    field("合成器", "Compositor", if rt.has_compositor() { ui.tr("有", "Yes") } else { ui.tr("无", "No") });
+    let backend = rt.backend.description();
+    let display = match backend {
+        "原生 Wayland / layer-shell" => "Wayland / layer-shell",
+        "GNOME 原生 Wayland" => "GNOME Wayland",
+        "原生 X11" => "X11",
+        "XWayland 兼容模式" => "XWayland",
+        _ => backend,
+    };
+    field("显示后端", "Display backend", ui.tr(backend, display));
+    let renderer = rt.backend.render_info();
+    field("渲染", "Renderer", ui.tr(&renderer, &renderer.replace('（', " (").replace('）', ")")));
+    field(
+        "直接翻页按键",
+        "Slide keys",
+        if rt.backend.can_inject_keys_without_prompt() {
+            availability(true)
         } else {
-            "不可用"
-        }
-    ));
-    let (logical_w, logical_h) = rt.screen_size();
+            ui.tr("需要授权或不支持", "Requires permission or is unsupported")
+        },
+    );
+    field("Ctrl+Shift+D", "Ctrl+Shift+D", availability(app.hotkey_ok));
+    #[cfg(unix)]
+    field(
+        "WPS 画笔快捷键",
+        "WPS pen shortcut",
+        if keyboard_evdev::active() {
+            ui.tr("evdev 键盘监听", "evdev")
+        } else {
+            ui.tr("evdev 不可用（X11 尝试抓取回退）", "evdev unavailable, trying X11 key grab")
+        },
+    );
+    field("点击区域控制", "Input regions", availability(rt.shape_available()));
+    let (w, h) = rt.screen_size();
     let scale = app.scale.max(0.01);
-    let physical_w = (logical_w as f64 * scale).round() as i32;
-    let physical_h = (logical_h as f64 * scale).round() as i32;
-    s.push_str(&format!(
-        "屏幕: 逻辑 {}x{} / 物理 {}x{}（缩放 {:.2}x）\n",
-        logical_w, logical_h, physical_w, physical_h, scale
-    ));
-    s.push_str(&format!(
-        "缩放来源: SIDERA_SCALE={} QT_SCALE_FACTOR={} GDK_SCALE={} GDK_DPI_SCALE={}\n",
-        std::env::var("SIDERA_SCALE").unwrap_or_else(|_| "-".into()),
-        std::env::var("QT_SCALE_FACTOR").unwrap_or_else(|_| "-".into()),
-        std::env::var("GDK_SCALE").unwrap_or_else(|_| "-".into()),
-        std::env::var("GDK_DPI_SCALE").unwrap_or_else(|_| "-".into()),
-    ));
-    s.push_str(&format!(
-        "模式: {}\n",
+    let pw = (w as f64 * scale).round() as i32;
+    let ph = (h as f64 * scale).round() as i32;
+    let resolution = if ui.english() {
+        format!("{w}×{h} logical / {pw}×{ph} physical ({scale:.2}×)")
+    } else {
+        format!("逻辑 {w}x{h} / 物理 {pw}x{ph}（缩放 {scale:.2}x）")
+    };
+    field("屏幕", "Display", &resolution);
+    let factors = ["SIDERA_SCALE", "QT_SCALE_FACTOR", "GDK_SCALE", "GDK_DPI_SCALE"]
+        .map(|key| format!("{key}={}", std::env::var(key).unwrap_or_else(|_| "-".into())));
+    field("缩放来源", "Scale variables", &factors.join(" "));
+    field(
+        "模式",
+        "Tool",
         match app.mode {
-            0 => "光标",
-            1 => "画笔",
-            _ => "橡皮",
-        }
-    ));
-    s.push_str(&format!("WPS 全屏: {}\n白板避让: {}\n",
-        if app.wps_fullscreen { "是" } else { "否" }, if app.avoid_active { "是" } else { "否" }));
-    s.push_str(&format!("WPS 联动: {}\n", if app.wps_connected { "已连接" } else { "未连接" }));
-    s.push_str(&format!("WPS 模式: {}\n", if app.wps_test_mode { "测试（页码/跳页/开始）" } else { "默认（API 翻页 + 快捷键）" }));
+            0 => ui.tr("光标", "Cursor"),
+            1 => ui.tr("画笔", "Pen"),
+            _ => ui.tr("橡皮", "Eraser"),
+        },
+    );
+    field("WPS 全屏", "WPS fullscreen", yes_no(app.wps_fullscreen));
+    field("白板避让", "Hidden for whiteboard", yes_no(app.avoid_active));
+    field(
+        "WPS 联动",
+        "WPS",
+        if app.wps_connected { ui.tr("已连接", "Connected") } else { ui.tr("未连接", "Not connected") },
+    );
+    field(
+        "WPS 模式",
+        "WPS mode",
+        if app.wps_test_mode {
+            ui.tr("测试（页码/跳页/开始）", "Test (page number, jump, start)")
+        } else {
+            ui.tr("默认（API 翻页 + 快捷键）", "Default (API and shortcuts)")
+        },
+    );
     if let Some(path) = app::config_path() {
-        s.push_str(&format!("设置文件: {}\n", path.display()));
+        field("设置文件", "Settings file", &path.display().to_string());
     }
-    let appearance = if app.theme.preference == ui_theme::Preference::System {
-        format!("跟随系统（{}）", if app.theme.dark() { "深色" } else { "浅色" })
-    } else { app.theme.preference.label().to_owned() };
-    s.push_str(&format!(
-        "显示模式: {appearance}\n主题色: {}（{}）\n启动延迟: {} 秒\n工具栏自动展开: {} 分钟\n",
-        app.theme.accent.label(),
-        app.theme.accent.key(),
-        app.startup_delay,
-        app.sidebar_expand_minutes
-    ));
+    let appearance = match app.theme.preference {
+        ui_theme::Preference::System if app.theme.dark() => ui.tr("跟随系统（深色）", "System (dark)"),
+        ui_theme::Preference::System => ui.tr("跟随系统（浅色）", "System (light)"),
+        ui_theme::Preference::Light => ui.tr("浅色", "Light"),
+        ui_theme::Preference::Dark => ui.tr("深色", "Dark"),
+    };
+    field("显示模式", "Theme", appearance);
+    let color = app.theme.accent.key();
+    field("主题色", "Accent", ui.tr(&format!("{}（{color}）", app.theme.accent.label()), &color));
+    field("启动延迟", "Startup delay", &format!("{} {}", app.startup_delay, ui.tr("秒", "s")));
+    field(
+        "工具栏自动展开",
+        "Reopen toolbars after",
+        &format!("{} {}", app.sidebar_expand_minutes, ui.tr("分钟", "min")),
+    );
     if let Some(path) = diag_log::path() {
-        s.push_str(&format!("诊断日志: {}\n", path.display()));
+        field("诊断日志", "Log file", &path.display().to_string());
     }
-
-    s
+    out
 }
 
 pub fn set_process_keyboard(rt: &Rt, app: &mut App, on: bool) {
@@ -1336,6 +1391,15 @@ fn handle_process_hit(rt: &Rt, app: &mut App, ip: &mut Ip, x: i32, y: i32) {
         set_process_keyboard(rt, app, false);
         return;
     };
+    process_action(rt, app, hit);
+    ip.pending_ui = None;
+    app.process_scroll = app.process_scroll.min(ui::process_rows(app).len().saturating_sub(ui::process_visible_rows(app)));
+    app.settings_ui.process_scroll_at = 0;
+    apply_input_shape(rt, app);
+    rt.redraw_full(app);
+}
+
+fn process_action(rt: &Rt, app: &mut App, hit: ui::ProcessHit) {
     match hit {
         ui::ProcessHit::View(view)=>{
             set_process_keyboard(rt,app,false);
@@ -1399,11 +1463,6 @@ fn handle_process_hit(rt: &Rt, app: &mut App, ip: &mut Ip, x: i32, y: i32) {
             app.settings_ui.opened_at = now_ms();
         }
     }
-    ip.pending_ui = None;
-    app.process_scroll = app.process_scroll.min(ui::process_rows(app).len().saturating_sub(ui::process_visible_rows(app)));
-    app.settings_ui.process_scroll_at = 0;
-    apply_input_shape(rt, app);
-    rt.redraw_full(app);
 }
 
 /// X11 defaults to the 3.1 overlay panel because managed windows are blurred
@@ -1435,14 +1494,16 @@ fn redraw_toolbar_ripple(rt: &Rt, app: &App) {
 }
 
 fn pulse_settings(rt: &Rt, app: &mut App, now: i64) {
+    if app.settings_ui.fluent.position.is_some() {
+        settings_input::leave_desktop(rt, app, false);
+    }
     #[cfg(unix)]
     if let Some(window) = &app.settings_ui.window { window.raise(); }
     app.settings_ui.ripple.start(now);
     redraw_settings_ripple(rt, app);
 }
 
-/// A second normal launch only locates existing UI. It never toggles modes or
-/// opens a settings session, and both outlines use the very same clock.
+/// A second launch locates the existing UI without exposing hidden toolbars.
 pub fn notify_relaunch(rt: &Rt, app: &mut App) {
     notify_relaunch_at(rt, app, now_ms());
 }
@@ -1451,6 +1512,11 @@ fn notify_relaunch_at(rt: &Rt, app: &mut App, now: i64) {
     // A double-click can send another activation before the first launch
     // finishes. Drop it here instead of queuing feedback behind the splash.
     if app.launch.active() { return; }
+    if app.modern_settings_open() {
+        app.toolbar_ripple = Default::default();
+        if app.settings_ui.closing_at == 0 { pulse_settings(rt, app, now); }
+        return;
+    }
     app.toolbar_ripple.start(now);
     if app.preferences_visible() && app.settings_ui.closing_at == 0 {
         pulse_settings(rt, app, now);
@@ -1466,14 +1532,15 @@ pub fn open_settings(rt: &Rt, app: &mut App) {
     }
     app.tool_selector.cancel_press();
     app.settings_ui.ripple = Default::default();
-    if std::env::var("SIDERA_TRACE").is_ok() { log::info!("[SETTINGS] 打开"); }
+    app.settings_ui.modern = false;
+    app.settings_ui.toast_until = 0;
+    if std::env::var("SIDERA_TRACE").is_ok() {
+        log::info!("[SETTINGS] 打开");
+    }
     app.settings_open = true;
     app.settings_page = 0;
-    // Open directly on Appearance without animating from the previous tab.
-    app.settings_ui.tab = settings_state::Tab::Appearance;
-    app.settings_ui.nav_from = app.settings_ui.tab.index() as f32;
-    app.settings_ui.tab_at = 0;
-    app.settings_ui.addins_unlocked = false;
+    // A repeated tray click returned above and keeps the current page.
+    app.settings_ui.start_page();
     app.settings_ui.developer_unlocked = false;
     app.settings_ui.opened_at = now_ms();
     app.settings_ui.closing_at = 0;
@@ -1491,13 +1558,14 @@ pub fn open_settings(rt: &Rt, app: &mut App) {
     {
         let force_overlay = std::env::var_os("SIDERA_SETTINGS_OVERLAY").is_some();
         let force_native = std::env::var_os("SIDERA_SETTINGS_NATIVE").is_some();
-        // 3.0/3.1 把设置画在覆盖层上，在 UKUI/KWin 下是清晰的；3.2 的受管
-        // 窗口会被合成器按全局缩放再次放大（Wayland 与 XWayland 都一样）。
-        // 因此所有后端默认回到覆盖层，SIDERA_SETTINGS_NATIVE=1 才用独立窗口。
-        let use_native = use_native_settings(force_overlay, force_native);
+        // Select the layout once. A preference change must never move an
+        // in-progress gesture from the native surface onto the canvas.
+        let requested = app.settings_ui.preferences.enabled;
+        let use_native = use_native_settings(force_overlay, force_native || requested);
         if !use_native || app.launch.active() || app.show_input_group_prompt {
             crate::diag_log::info("设置窗口：使用覆盖层绘制");
         } else {
+            app.settings_ui.modern = requested;
             match settings_window::Window::open(rt, app) {
                 Ok(window) => {
                     app.settings_ui.window = Some(window);
@@ -1507,11 +1575,25 @@ pub fn open_settings(rt: &Rt, app: &mut App) {
                     rt.render(app, R { x: 0, y: 0, w: app.screen_w, h: app.screen_h });
                 }
                 Err(error) => {
+                    app.settings_ui.modern = false;
+                    if requested {
+                        app.settings_ui.notify("无法创建独立窗口，已打开原版设置");
+                    }
                     log::info!("独立设置窗口不可用，使用原有设置面板：{error}");
                     crate::diag_log::warn(&format!("设置窗口回退到覆盖层：{error}"));
                 }
             }
         }
+    }
+    #[cfg(windows)]
+    {
+        app.settings_ui.modern = app.settings_ui.preferences.enabled && app.settings_ui.native_size.is_some();
+    }
+    if app.settings_ui.modern {
+        // A pending pulse must not reappear when the panel closes or a slider
+        // temporarily previews the toolbars.
+        app.toolbar_ripple = Default::default();
+        app.settings_ui.start_page();
     }
     apply_input_shape(rt, app);
     rt.redraw_full(app);
@@ -1611,19 +1693,35 @@ pub fn value_input_key(rt:&Rt,app:&mut App,key:value_input::Key)->bool {
     rt.redraw_full(app);true
 }
 
-pub fn text_input_key(rt:&Rt,app:&mut App,key:value_input::Key)->bool {
-    if value_input_key(rt,app,key) {return true;}
-    if !app.process_block_open || !app.process_input_active {return false;}
+pub fn text_input_key(rt: &Rt, app: &mut App, key: value_input::Key) -> bool {
+    if value_input_key(rt, app, key) {
+        return true;
+    }
+    if app.settings_ui.modern && settings_input::key(rt, app, key) {
+        return true;
+    }
+    if !app.process_block_open || !app.process_input_active {
+        return false;
+    }
     use value_input::Key;
     match key {
-        Key::Escape=>set_process_keyboard(rt,app,false),
-        Key::Enter=>add_process_input(app),
-        Key::Backspace=>{app.process_input.pop();},
-        Key::Paste=>{if let Some(text)=clipboard::get_text(){app.process_input=text.chars().take(256).collect();}},
-        Key::Character(ch) if !ch.is_control() && app.process_input.chars().count()<256=>app.process_input.push(ch),
-        _=>{},
+        Key::Escape => set_process_keyboard(rt, app, false),
+        Key::Enter => add_process_input(app),
+        Key::Backspace => {
+            app.process_input.pop();
+        }
+        Key::Paste => {
+            if let Some(text) = clipboard::get_text() {
+                app.process_input = text.chars().take(256).collect();
+            }
+        }
+        Key::Character(ch) if !ch.is_control() && app.process_input.chars().count() < 256 => {
+            app.process_input.push(ch)
+        }
+        _ => {}
     }
-    rt.redraw_full(app);true
+    rt.redraw_full(app);
+    true
 }
 
 fn handle_value_hit(rt:&Rt,app:&mut App,hit:value_input::Hit) {
@@ -1656,7 +1754,9 @@ fn save_theme_selection(app: &mut App, next: ui_theme::Theme) -> bool {
         Err(error) => {
             app.apply_theme(previous);
             app.settings_ui.recent = recent;
-            app.settings_ui.notify(format!("外观保存失败：{error}"));
+            app.settings_ui.notify(if app.settings_ui.english() {
+                "Could not save appearance. Check the application log.".to_owned()
+            } else { format!("外观保存失败：{error}") });
             diag_log::warn(&format!("保存外观失败：{error}"));
             false
         }
@@ -1681,16 +1781,40 @@ fn open_project_link(app: &mut App, url: &'static str) {
     let result: std::io::Result<std::process::Child> = Err(std::io::Error::other("当前系统无法打开链接"));
     match result {
         Ok(mut child) => { std::thread::spawn(move || { let _ = child.wait(); }); }
-        Err(error) => app.settings_ui.notify(format!("打开链接失败：{error}")),
+        Err(error) => app.settings_ui.notify(format!("{} {error}",app.settings_ui.tr("打开链接失败","Could not open the link."))),
     }
 }
 
 pub fn handle_settings_hit(rt: &Rt, app: &mut App, hit: SetHit) {
     use settings_state::{Dialog, Inspector, Tab};
     match hit {
+        SetHit::SettingsWindow => {
+            let state = &mut app.settings_ui;
+            let old = state.preferences.enabled;
+            state.begin_toggle(ui::Control::Setting(hit), old);
+            state.preferences.enabled = !old;
+            state.notify(if old {
+                state.tr("下次打开时使用原版设置", "Classic settings will open next time.")
+            } else {
+                state.tr("下次打开时使用新版设置窗口", "The new window will open next time.")
+            });
+            app::save_settings(app);
+        }
+        SetHit::Language(language) => {
+            if app.settings_ui.modern && app.settings_ui.preferences.language != language {
+                app.settings_ui.preferences.language = language;
+                app.settings_ui.toast_until = 0;
+                app::save_settings(app);
+            }
+        }
+        SetHit::Accent(accent) => {
+            save_theme_selection(app, ui_theme::Theme { accent, ..app.theme });
+        }
         SetHit::EditSlider(id) => open_value_input(rt,app,value_input::Target::Setting(id)),
-        SetHit::Tab(tab) => {
-            if tab == Tab::Addins && !app.settings_ui.addins_unlocked {
+        SetHit::Tab(tab) | SetHit::Shortcut(tab) => {
+            // The window groups everyday slideshow controls with WPS.
+            // Registration and removal still have their own confirmations.
+            if tab == Tab::Addins && !app.settings_ui.modern && !app.settings_ui.addins_unlocked {
                 app.settings_ui.show_dialog(Dialog::Addins);
             } else if tab == Tab::Developer && !app.settings_ui.developer_unlocked {
                 app.settings_ui.show_dialog(Dialog::Developer);
@@ -1708,9 +1832,9 @@ pub fn handle_settings_hit(rt: &Rt, app: &mut App, hit: SetHit) {
             if old != ToolbarFade::Off && old != mode {
                 let state = &mut app.settings_ui;
                 state.notify(if old == ToolbarFade::Smart {
-                    "已关闭智能淡化"
+                    state.tr("已关闭智能淡化", "Smart fading turned off.")
                 } else {
-                    "已关闭定时淡化"
+                    state.tr("已关闭定时淡化", "Timed fading turned off.")
                 });
             }
             app.presentation_fade.reset();
@@ -1760,15 +1884,16 @@ pub fn handle_settings_hit(rt: &Rt, app: &mut App, hit: SetHit) {
         SetHit::ResetSlider(id) => {
             apply_slider(app, id, id.default_value());
             app::save_settings(app);
-            app.settings_ui.notify("已恢复默认值");
+            app.settings_ui.notify(app.settings_ui.tr("已恢复默认值","Default value restored."));
         }
         SetHit::GpuRender => {
+            app.settings_ui.begin_toggle(ui::Control::Setting(hit), app.render_compat);
             app.render_compat = !app.render_compat;
             app::save_settings(app);
             app.settings_ui.notify(if app.render_compat {
-                "兼容模式已开启：重启后仅使用 CPU"
+                app.settings_ui.tr("兼容模式已开启：重启后仅使用 CPU","Sidera will use the CPU after restart.")
             } else {
-                "兼容模式已关闭：重启后优先使用 GPU"
+                app.settings_ui.tr("兼容模式已关闭：重启后优先使用 GPU","Sidera will try the GPU after restart.")
             });
         }
         SetHit::RenderBackend => {
@@ -1778,14 +1903,14 @@ pub fn handle_settings_hit(rt: &Rt, app: &mut App, hit: SetHit) {
                 crate::app::RenderBackend::Vulkan => crate::app::RenderBackend::Auto,
             };
             app::save_settings(app);
-            app.settings_ui.notify("渲染后端已切换，重启后生效");
+            app.settings_ui.notify(app.settings_ui.tr("渲染后端已切换，重启后生效","Restart Sidera to use the new graphics API."));
         }
         SetHit::Autostart => {
             let old = ui::is_autostart();
             app.settings_ui.begin_toggle(ui::Control::Setting(hit), old);
             ui::set_autostart(!old);
             app.settings_ui.autostart = ui::is_autostart();
-            if app.settings_ui.autostart == old { app.settings_ui.notify("自动启动设置未保存"); }
+            if app.settings_ui.autostart == old { app.settings_ui.notify(app.settings_ui.tr("自动启动设置未保存","Could not save the startup setting.")); }
         }
         SetHit::WpsRemove => app.settings_ui.show_dialog(Dialog::Remove),
         SetHit::WpsRegister => app.settings_ui.show_dialog(Dialog::Register),
@@ -1809,7 +1934,7 @@ pub fn handle_settings_hit(rt: &Rt, app: &mut App, hit: SetHit) {
         SetHit::ClearLog => app.settings_ui.show_dialog(Dialog::ClearLogs),
         SetHit::Logs => {
             let lines = diag_log::tail(400);
-            show_inspector(app, Inspector::Logs, if lines.is_empty() { "暂无日志".into() } else { lines.join("\n") });
+            show_inspector(app, Inspector::Logs, if lines.is_empty() { app.settings_ui.tr("暂无日志","No log entries yet.").into() } else { lines.join("\n") });
         }
         SetHit::SysInfo => { let info = collect_system_info(rt, app); show_inspector(app, Inspector::Diagnostics, info); }
         SetHit::Repository => open_project_link(app, settings_state::REPOSITORY),
@@ -1854,17 +1979,19 @@ fn handle_dialog(rt: &Rt, app: &mut App, hit: settings_state::DialogHit) {
                 let text = match result {
                     Ok(detail) => {
                         diag_log::info(&detail);
-                        if dialog == Dialog::Register { "已重新登记。重新打开 WPS 后生效。" }
-                        else { "已清除登记。重新打开 WPS 后生效。" }.to_owned()
+                        if dialog == Dialog::Register { app.settings_ui.tr("已重新登记。重新打开 WPS 后生效。","Add-in registered. Reopen WPS to apply.") }
+                        else { app.settings_ui.tr("已清除登记。重新打开 WPS 后生效。","Add-in unregistered. Reopen WPS to apply.") }.to_owned()
                     }
-                    Err(error) => { diag_log::error(&error); error }
+                    Err(error) => { diag_log::error(&error); if app.settings_ui.english() {
+                        "Could not update the WPS add-in. Check the application log for details.".to_owned()
+                    } else { error } }
                 };
                 show_inspector(app, Inspector::Notice, text);
             }
             Dialog::ClearLogs => {
                 let _ = std::fs::remove_file(wps::log_file());
                 diag_log::clear();
-                show_inspector(app, Inspector::Logs, "日志已清空".into());
+                show_inspector(app, Inspector::Logs, app.settings_ui.tr("日志已清空","Log cleared.").into());
             }
         }
     }
@@ -2050,6 +2177,10 @@ pub fn on_press(
     if app.settings_ui.closing_at != 0 || app.settings_ui.overlay_closing_at != 0 { return; }
     if button == 4 || button == 5 {
         on_scroll(rt, app, ip, x, y, if button == 4 { -1.0 } else { 1.0 });
+        return;
+    }
+    if app.settings_ui.modern {
+        if button == 1 { settings_input::press(rt, app, x, y); }
         return;
     }
     if app.page_picker.as_ref().is_some_and(|p| p.dragging()) { return; }
@@ -2386,7 +2517,7 @@ pub fn exit_whiteboard(rt: &Rt, app: &mut App, ip: &mut Ip, wps: Option<&WpsBrid
         || app.show_diag || app.show_input_group_prompt || app.process_block_open {
         return;
     }
-    reset_input(app, ip);
+    reset_input(rt, app, ip);
     handle_btn(rt, app, wps, Btn::Whiteboard, false);
 }
 
@@ -2508,6 +2639,10 @@ fn redraw_coord_overlays(rt: &Rt, app: &App, old: Vec<R>, controls: bool) {
 }
 
 pub fn on_motion(rt: &Rt, app: &mut App, ip: &mut Ip, x: i32, y: i32) {
+    if app.settings_ui.modern {
+        settings_input::motion(rt, app, x, y);
+        return;
+    }
     if ip.wb_before.is_some_and(|(page, _, _)| !app.whiteboard || page != app.current_slide
         || !app.coord.is_some_and(|g| g.editing)) {
         ip.wb_before = None;
@@ -2682,18 +2817,16 @@ pub fn on_motion(rt: &Rt, app: &mut App, ip: &mut Ip, x: i32, y: i32) {
         }
         return;
     }
-    // 设置面板滑条拖动：只重绘设置面板区域（约 5ms，而非整屏 ~58ms）
+    // Classic settings may be on the overlay or in a separate native window.
     if let Some(id) = ip.slider {
         if let Some(def) = ui::settings_sliders(app).into_iter().find(|s| s.id == id) {
-            let old_sidebars = [ui::sidebar_input_rect(app, false), ui::sidebar_input_rect(app, true)];
             apply_slider(app, id, def.value_at(x));
-            rt.redraw(app, ui::settings_rect(app));
-            // 透明度/大小会改变侧栏本身，需一并重绘两侧栏
-            if matches!(id, ui::SliderId::Alpha | ui::SliderId::Scale | ui::SliderId::Position) {
-                for old in old_sidebars { rt.redraw(app, old); }
-                for right in [false, true] {
-                    rt.redraw(app, ui::sidebar_rect(app, right));
-                }
+            let preview = app.previewing_sidebars();
+            if app.settings_ui.window_size().is_some() {
+                rt.redraw_preferences(app, preview);
+            } else {
+                rt.redraw(app, ui::settings_rect(app));
+                if preview { rt.redraw_sidebar_previews(app); }
             }
         }
         return;
@@ -2806,6 +2939,10 @@ pub fn on_motion(rt: &Rt, app: &mut App, ip: &mut Ip, x: i32, y: i32) {
 }
 
 pub fn on_release(rt: &Rt, app: &mut App, ip: &mut Ip, wps: Option<&WpsBridge>, x: i32, y: i32, button: u8) {
+    if app.settings_ui.modern {
+        if button == 1 { settings_input::release(rt, app, x, y); }
+        return;
+    }
     if button == 1 {
         // A finger may slide off the key before release. Restart the idle timer
         // for the pressed rail, even if the other rail is under the pointer now.
@@ -2980,7 +3117,8 @@ pub fn on_release(rt: &Rt, app: &mut App, ip: &mut Ip, wps: Option<&WpsBridge>, 
     }
 }
 
-fn reset_input(app: &mut App, ip: &mut Ip) {
+fn reset_input(rt: &Rt, app: &mut App, ip: &mut Ip) {
+    if app.settings_ui.modern { settings_input::cancel_gesture(rt, app); }
     if let Some((page, _, before)) = ip.wb_before {
         if app.whiteboard && page == app.current_slide && app.coord.is_some_and(|g| g.editing) {
             app.coord = Some(before);
@@ -3002,7 +3140,7 @@ fn reset_input(app: &mut App, ip: &mut Ip) {
 }
 
 pub fn cancel_input(rt: &Rt, app: &mut App, ip: &mut Ip) {
-    reset_input(app, ip);
+    reset_input(rt, app, ip);
     apply_input_shape(rt, app);
     rt.redraw_full(app);
 }
@@ -3046,6 +3184,9 @@ pub fn handle_contact(
             TouchKind::End => { ip.touch_ids.remove(&id); ip.touch_over_ui.remove(&id); ip.touch_shape.remove(&id); }
             TouchKind::Update => (),
         }
+        return;
+    }
+    if app.settings_ui.modern && kind == TouchKind::Begin && !point_input_ok(app, x, y) {
         return;
     }
     let wants_touch = app.launch.active() || app.whiteboard || app.mode != 0
@@ -3453,7 +3594,8 @@ pub fn tick_shared(rt: &Rt, app: &mut App, ip: &mut Ip,
             }
         }
     }
-    if app.settings_ui.closing_at>0 && now-app.settings_ui.closing_at>=120 {
+    let close_ms = if app.settings_ui.modern { settings_panel::window::FADE } else { 120 };
+    if app.settings_ui.closing_at>0 && now-app.settings_ui.closing_at>=close_ms {
         #[cfg(unix)]
         {
             settings_window::close(rt, app, ip);
@@ -3472,7 +3614,10 @@ pub fn tick_shared(rt: &Rt, app: &mut App, ip: &mut Ip,
             rt.redraw_full(app);
         }
     }
-    if app.settings_ui.overlay_closing_at>0 && now-app.settings_ui.overlay_closing_at>=120 {
+    if app.settings_ui.modern && app.settings_ui.overlay_closing_at > 0
+        && now - app.settings_ui.overlay_closing_at >= settings_panel::window::EXIT {
+        settings_input::finish_dialog(rt, app, wps_bridge);
+    } else if app.settings_ui.overlay_closing_at>0 && now-app.settings_ui.overlay_closing_at>=120 {
         app.settings_ui.overlay_closing_at=0;
         app.settings_ui.dialog=None;
         app.settings_ui.picker=None;

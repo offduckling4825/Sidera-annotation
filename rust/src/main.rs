@@ -652,6 +652,7 @@ fn run_application() -> Result<(), Box<dyn std::error::Error>> {
 
         // 2. 单实例唤醒
         if let Some(wake) = single.as_ref().and_then(UnixListener::poll_wake) {
+            let settings_only = wake == instance::Wake::Show && app.modern_settings_open();
             match wake {
                 instance::Wake::Toggle => {
                     if app.mode == 0 { switch_to_draw(&rt, &mut app, 1); }
@@ -660,10 +661,12 @@ fn run_application() -> Result<(), Box<dyn std::error::Error>> {
                 instance::Wake::Show => notify_relaunch(&rt, &mut app),
                 instance::Wake::Refresh => (),
             }
-            let _ = x11.conn.map_window(win);
-            let _ = xp.raise_overlays();
-            let _ = x11.conn.flush();
-            rt.redraw_full(&app);
+            if !settings_only {
+                let _ = x11.conn.map_window(win);
+                let _ = xp.raise_overlays();
+                let _ = x11.conn.flush();
+                rt.redraw_full(&app);
+            }
         }
 
         while let Some(action) = tray::poll() {

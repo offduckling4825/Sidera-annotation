@@ -678,8 +678,16 @@ impl App {
     pub fn preferences_visible(&self) -> bool {
         self.settings_open || self.process_block_open
     }
+    /// Use the active session, even if the user changed the preference for next time.
+    pub fn modern_settings_open(&self) -> bool {
+        self.settings_ui.modern && self.preferences_visible()
+    }
     pub fn previewing_sidebars(&self) -> bool {
-        self.settings_open && self.settings_ui.tab == crate::settings_state::Tab::Appearance
+        self.settings_open && if self.settings_ui.modern {
+            self.settings_ui.fluent.press.is_some_and(|press| press.previews_sidebars())
+        } else {
+            self.settings_ui.tab == crate::settings_state::Tab::Appearance
+        }
     }
     pub(crate) fn toolbar_can_fade(&self) -> bool {
         self.toolbar_fade != ToolbarFade::Off
@@ -1567,6 +1575,8 @@ fn parse_settings(app: &mut App, content: &str) {
             }
             "fadeToolbarDuringShow" => timed_fade = v == "1",
             "smartToolbarFade" => smart_fade = v == "1",
+            "settingsWindow" => app.settings_ui.preferences.enabled = v == "1",
+            "settingsLanguage" => app.settings_ui.preferences.language = crate::settings_state::Language::from_key(v),
             "layeredToolbarOpacity" => legacy_layered = v == "1",
             "toolbarIconsOnly" => app.toolbar_icons_only = v == "1",
             "x11ReduceWait" => app.x11_writing.reduce_wait = v == "1",
@@ -1656,7 +1666,8 @@ fn serialize_settings(app: &App) -> String {
     format!(
         "configVersion=4\nwpsDebug={}\nwpsTestMode={}\nstartupDelay={}\nsidebarExpandMinutes={}\nsidebarStartupPosition={}\nsbScale={:.2}\nsidebarAlpha={}\nfadeToolbarDuringShow={}\ntoolbarIconsOnly={}\nrenderCompat={}\nrenderBackend={}\npreviewCacheEnabled={}\npreviewCachePages={}\nprocessBlock={}\nclassroomTimer={}\nlargeTouchThreshold={}\nlargeEraseScale10={}\n\
          penTapEnabled={}\npenTapMaxMs={}\npenTapFingerPx={}\npenTapPointerPx={}\ntheme={}\nthemeAccent={}\n\
-         x11ReduceWait={}\nx11SkipToolbarRedraw={}\nsmartToolbarFade={}\n",
+         x11ReduceWait={}\nx11SkipToolbarRedraw={}\nsmartToolbarFade={}\n\
+         settingsWindow={}\nsettingsLanguage={}\n",
         1,
         1,
         app.startup_delay,
@@ -1683,6 +1694,8 @@ fn serialize_settings(app: &App) -> String {
         u8::from(app.x11_writing.reduce_wait),
         u8::from(app.x11_writing.skip_toolbar_redraw),
         u8::from(app.toolbar_fade == ToolbarFade::Smart),
+        u8::from(app.settings_ui.preferences.enabled),
+        app.settings_ui.preferences.language.key(),
     )
 }
 
@@ -2097,6 +2110,28 @@ mod theme_tests {
                 assert_eq!(loaded.x11_writing, app.x11_writing);
                 assert!(loaded.render_compat);
                 assert!(!loaded.x11_session);
+            }
+        }
+    }
+
+    #[test]
+    fn native_settings_are_opt_in_and_language_does_not_change_the_classic_panel() {
+        use crate::settings_state::{Language, WindowPreferences};
+        let make = || App::new(Pixmap::new(120, 100).unwrap(), 120, 100);
+        let mut original = make();
+        parse_settings(&mut original, "configVersion=4\nsettingsLanguage=unknown\n");
+        assert_eq!(original.settings_ui.preferences, WindowPreferences::default());
+        assert_eq!(original.settings_ui.title(), "Sidera · 偏好设置");
+        for enabled in [true, false] {
+            for language in [Language::English, Language::Chinese] {
+                let prefs = WindowPreferences { enabled, language };
+                original.settings_ui.preferences = prefs;
+                let mut loaded = make();
+                parse_settings(&mut loaded, &serialize_settings(&original));
+                assert_eq!(loaded.settings_ui.preferences, prefs);
+                assert!(!loaded.settings_ui.modern && !loaded.settings_ui.english());
+                loaded.settings_ui.modern = true;
+                assert_eq!(loaded.settings_ui.english(), language == Language::English);
             }
         }
     }
