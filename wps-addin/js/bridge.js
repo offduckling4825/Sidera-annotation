@@ -19,7 +19,11 @@ var BRIDGE_CHANNEL = window._sideraChannel || 'none';
 
 function OnAddinLoad(ribbonUI) {
     var app = bridgeApplication()
-    if (ribbonUI && app && typeof app.ribbonUI != 'object') app.ribbonUI = ribbonUI
+    // Some WPS hosts expose a ribbonUI property whose getter or setter throws.
+    // The optional ribbon reference must not prevent slideshow synchronization.
+    try {
+        if (ribbonUI && app && typeof app.ribbonUI != 'object') app.ribbonUI = ribbonUI
+    } catch (e) {}
     startBridge()
     return true
 }

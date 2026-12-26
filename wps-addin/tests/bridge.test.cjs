@@ -73,6 +73,19 @@ test('repeated onLoad registers each event and starts polling only once', () => 
   assertStartedOnce(f);
 });
 
+test('onLoad starts the bridge even when WPS rejects ribbonUI access', () => {
+  for (const descriptor of [
+    { get() { throw new Error('ribbon is not ready'); } },
+    { set() { throw new Error('ribbon is read-only'); } },
+  ]) {
+    const f = fixture();
+    Object.defineProperty(f.app, 'ribbonUI', descriptor);
+    assert.equal(f.context.OnAddinLoad({}), true);
+    assert.equal(f.context.OnAddinLoad({}), true);
+    assertStartedOnce(f);
+  }
+});
+
 test('evaluating the script again in the same page does not duplicate listeners', () => {
   const f = fixture();
   f.context.startBridge();
