@@ -3141,6 +3141,7 @@ fn tick_launch(rt: &Rt, app: &mut App, bridge: Option<&WpsBridge>, connected: bo
     if !app.launch.active() { return; }
     let now = Instant::now();
     let old_alpha = app.launch.panel_alpha();
+    let old_intro = app.launch.intro();
     let old_reveal = app.launch.reveal();
     let link = if !app.wps_debug { launch::LinkState::Disabled }
         else if connected { launch::LinkState::Connected }
@@ -3153,7 +3154,7 @@ fn tick_launch(rt: &Rt, app: &mut App, bridge: Option<&WpsBridge>, connected: bo
     // Sample the final height once, before either toolbar is visible.
     if old_reveal == 0.0 && app.launch.reveal() > 0.0 { app.align_sidebar(); }
     let card = ui::launch_rect(app);
-    if old_alpha != app.launch.panel_alpha() { rt.redraw(app, card); }
+    if old_alpha != app.launch.panel_alpha() || old_intro != app.launch.intro() { rt.redraw(app, card); }
     else if (report_changed || frame_changed) && old_alpha > 0.0 {
         rt.redraw(app, splash_paint::activity_bounds(card));
     }

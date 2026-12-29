@@ -13,6 +13,9 @@ const READY_TIME: Duration = Duration::from_millis(250);
 const FADE_TIME: Duration = Duration::from_millis(220);
 const REVEAL_DELAY: Duration = Duration::from_millis(140);
 const REVEAL_TIME: Duration = Duration::from_millis(380);
+/// The starfield/brush intro is deliberately shorter than the minimum card
+/// reading time so the final frame can rest before the handoff.
+pub const INTRO_SECONDS: f32 = 1.15;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LinkState { Preparing, Disabled, Waiting, Connected, Unavailable }
@@ -41,6 +44,7 @@ pub struct Launch {
     started: Option<Instant>,
     ready_at: Option<Instant>,
     progress: f32,
+    intro: f32,
     panel_alpha: f32,
     reveal: f32,
 }
@@ -49,20 +53,22 @@ impl Default for Launch {
     fn default() -> Self {
         Self { desktop: String::new(), resources_ok: true, hotkey: false,
             link: LinkState::Preparing, card: RefCell::new(None), started: None, ready_at: None,
-            progress: 0.0, panel_alpha: 0.0, reveal: 1.0 }
+            progress: 0.0, intro: 0.0, panel_alpha: 0.0, reveal: 1.0 }
     }
 }
 
 impl Launch {
     pub fn begin(desktop: String, resources_ok: bool, hotkey: bool, now: Instant) -> Self {
         Self { desktop, resources_ok, hotkey, link: LinkState::Preparing, card: RefCell::new(None),
-            started: Some(now), ready_at: None, progress: 0.0, panel_alpha: 1.0, reveal: 0.0 }
+            started: Some(now), ready_at: None, progress: 0.0, intro: 0.0, panel_alpha: 1.0, reveal: 0.0 }
     }
     pub fn active(&self) -> bool { self.started.is_some() }
     pub fn panel_alpha(&self) -> f32 { self.panel_alpha }
     pub fn reveal(&self) -> f32 { self.reveal }
     pub fn ready(&self) -> bool { self.ready_at.is_some() }
     pub fn progress(&self) -> f32 { self.progress }
+    /// Normalized progress (0..1) of the short starfield/brush startup intro.
+    pub(crate) fn intro(&self) -> f32 { self.intro }
 
     pub(crate) fn detail(&self) -> Detail {
         if self.progress < 0.32 { Detail::Display }
@@ -99,9 +105,13 @@ impl Launch {
         // Display, fonts and input have already been initialized at begin(). Present
         // their results smoothly; only a real bridge result unlocks the final stretch.
         let before = (self.progress, self.panel_alpha, self.reveal);
-        let local = (now.saturating_duration_since(started).as_secs_f32() / LOCAL_REPORT.as_secs_f32()).min(1.0);
+        let age = now.saturating_duration_since(started);
+        let intro = (age.as_secs_f32() / INTRO_SECONDS).min(1.0);
+        let intro_changed = intro != self.intro;
+        self.intro = intro;
+        let local = (age.as_secs_f32() / LOCAL_REPORT.as_secs_f32()).min(1.0);
         self.progress = 0.74 * local;
-        let Some(ready) = self.ready_at else { return self.progress != before.0; };
+        let Some(ready) = self.ready_at else { return self.progress != before.0 || intro_changed; };
         let link_start = (started + LOCAL_REPORT).max(ready);
         let link = (now.saturating_duration_since(link_start).as_secs_f32() / LINK_REPORT.as_secs_f32()).min(1.0);
         self.progress += 0.26 * link;
@@ -113,7 +123,7 @@ impl Launch {
         self.panel_alpha = 1.0 - fade * fade * (3.0 - 2.0 * fade);
         self.reveal = 1.0 - (1.0 - reveal).powi(3);
         if reveal >= 1.0 { self.finish(); }
-        before != (self.progress, self.panel_alpha, self.reveal)
+        before != (self.progress, self.panel_alpha, self.reveal) || intro_changed
     }
 
     pub fn finish(&mut self) {

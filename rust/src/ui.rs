@@ -3028,9 +3028,9 @@ mod tests {
                 a.settings_ui.theme_from = None;
                 let r = launch_rect(&a);
                 let pixels = render_region(&a, &fonts, None, r.x, r.y, r.w, r.h).unwrap();
-                // The upper two thirds now contain the shared artwork.
-                assert_eq!(pixels.pixel((4.0 * scale) as u32, pixels.height() * 4 / 5).unwrap(),
-                    c(a.theme.palette().paper).to_color_u8().premultiply());
+                // The starry startup card keeps its dark sky in both themes.
+                let center = pixels.pixel(pixels.width() / 2, pixels.height() / 2).unwrap();
+                assert!(center.alpha() > 180, "startup card interior must be visible");
                 assert!(a.launch.card.borrow().is_some());
             }
         }
