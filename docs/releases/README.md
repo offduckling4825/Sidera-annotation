@@ -4,6 +4,20 @@
 
 选安装包时，先看 [README 的系统与架构表](../../README.md#安装与开始使用)。要查某次发行到底包含哪些文件，请打开[Sidera 发布页](https://github.com/offduckling4825/Sidera-annotation/releases)，按完整标签核对附件。仓库中只为部分版本单独保存了发布说明。
 
+## 3.4-alpha
+
+[发行页](https://github.com/offduckling4825/Sidera-annotation/releases/tag/v3.4-alpha) · [安装包和 DEB 校验值](../../README.md#安装与开始使用) · [Windows ZIP 校验值](../../windows/README.md#当前状态) · [功能变化](../../CHANGELOG.md#alpha34)
+
+2026-12-29 的 `3.4-alpha` 测试版引入星空与画笔笔触启动动画，加入按课堂场景归档的截图、每侧 1–10 页的邻页预览范围，并统一项目仓库链接。附件包括 Linux 双架构各三种格式，以及 Windows x64 的 ZIP。
+
+| 来源 | 版本或文件名示例 |
+| --- | --- |
+| Cargo | `3.4.0-alpha` |
+| DEB | `sidera_3.4-alpha_arm64.deb` |
+| RPM | `sidera-3.4-alpha.aarch64.rpm` |
+| Arch | `sidera-3.4_alpha-1-aarch64.pkg.tar.zst` |
+| Windows | `sidera-windows-x64.zip`，不同标签下文件名相同 |
+
 ## 3.3 Electro stable.2
 
 [发行页](https://github.com/offduckling4825/Sidera-annotation/releases/tag/v3.3-Electro-stable.2) · [安装包和 DEB 校验值](../../README.md#安装与开始使用) · [Windows ZIP 校验值](../../windows/README.md#当前状态) · [功能变化](../../CHANGELOG.md)

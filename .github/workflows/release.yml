@@ -3,13 +3,13 @@ run-name: Release packages for ${{ inputs.release_tag || github.ref_name }}
 
 on:
   push:
-    tags: ['v3.3-Electro*']
+    tags: ['v3.3-Electro*', 'v3.4-*']
   workflow_dispatch:
     inputs:
       release_tag:
         description: Existing release tag
         required: true
-        default: v3.3-Electro-stable.2
+        default: v3.4-alpha
         type: string
 
 permissions:
@@ -50,7 +50,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$RELEASE_TAG" =~ ^v3\.3-Electro(-alpha|-rc\.[0-9]+|-stable(\.[0-9]+)?(-beta[0-9]+)?|\.rc(\.[0-9]+)?)$ ]]
+          [[ "$RELEASE_TAG" =~ ^v3\.[34](-Electro)?(-alpha|-rc\.[0-9]+|-stable(\.[0-9]+)?(-beta[0-9]+)?|\.rc(\.[0-9]+)?)$ ]]
           test "$(uname -m)" = "$EXPECTED_MACHINE"
           test "$(dpkg --print-architecture)" = "$DEB_ARCH"
           version="${RELEASE_TAG#v}"
