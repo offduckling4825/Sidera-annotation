@@ -21,6 +21,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::os::fd::AsRawFd;
 use std::ptr::null_mut;
+use std::time::{Duration, Instant};
 
 pub type XResult<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -1036,6 +1037,7 @@ pub struct X11Plat {
     gpu_wanted: bool,
     backend_pref: crate::app::RenderBackend,
     gpu_tried: Cell<bool>,
+    gpu_last_present: Cell<Option<Instant>>,
     board: RefCell<Option<crate::gpu::BoardUniforms>>,
 }
 
@@ -1217,6 +1219,7 @@ impl X11Plat {
             gpu_wanted,
             backend_pref,
             gpu_tried: Cell::new(false),
+            gpu_last_present: Cell::new(None),
             board: RefCell::new(None),
         };
         plat.raise_overlays()?;
@@ -1495,10 +1498,23 @@ impl crate::backend::Backend for X11Plat {
         }
     }
     fn flush(&self) {
+        // Do not touch the swapchain for idle ticks: updating the frame clock
+        // while nothing is dirty would delay the first stroke after input.
+        let pending = self.gpu.borrow().as_ref().is_some_and(|gpu| gpu.dirty());
+        if !pending { return; }
+        let now = Instant::now();
+        // The X11 loop wakes every few milliseconds while drawing. Without a
+        // cap, wgpu can enqueue far more frames than the compositor consumes,
+        // making the pen trail behind the pointer. Present at most once per
+        // ~15 ms; a pending dirty frame remains in the texture until due.
+        if self.gpu_last_present.get().is_some_and(|last| {
+            now.duration_since(last) < Duration::from_millis(15)
+        }) { return; }
         let Some(mut gpu) = self.gpu.borrow_mut().take() else { return; };
         gpu.set_board(self.board.borrow().clone());
         if gpu.flush() {
             *self.gpu.borrow_mut() = Some(gpu);
+            self.gpu_last_present.set(Some(now));
         } else {
             log::warn!("[GPU] X11 surface 不可用，回退到 tiny-skia");
         }
