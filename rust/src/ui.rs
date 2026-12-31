@@ -741,7 +741,7 @@ pub(crate) fn sidebar_hidden_by_stroke(app: &App, right: bool) -> bool {
 }
 
 fn sidebar_control_at(app: &App, x: i32, y: i32) -> Option<Control> {
-    if app.avoid_active || app.sidebar_anim_start.is_some() || y < 0 || y >= app.screen_h { return None; }
+    if app.sidebar_anim_start.is_some() || y < 0 || y >= app.screen_h { return None; }
     for right in [false, true] {
         let sb = sidebar_rect(app, right);
         if !sb.contains(x, y) || sidebar_hidden_by_stroke(app, right) { continue; }
@@ -1805,7 +1805,6 @@ fn draw_sidebar_shell(app: &App, ctx: &mut Ctx, sb: R, held: bool) {
 }
 
 fn draw_launch_sidebar(app: &App, fonts: &Fonts, ctx: &mut Ctx, right: bool) {
-    if app.avoid_active { return; }
     let p = app.launch.reveal();
     if p <= 0.0 { return; }
     if p >= 1.0 { draw_sidebar(app, fonts, ctx, right, app.sidebar_retract()); return; }
@@ -1830,7 +1829,6 @@ fn draw_launch_sidebar(app: &App, fonts: &Fonts, ctx: &mut Ctx, right: bool) {
 }
 
 fn draw_sidebar(app: &App, fonts: &Fonts, ctx: &mut Ctx, right: bool, progress: f32) {
-    if app.avoid_active && !app.settings_open { return; }
     let drag = app.sidebar_drag.filter(|drag| drag.right == right);
     let held = drag.is_some();
     if progress < 1.0 {

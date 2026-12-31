@@ -288,6 +288,10 @@ struct Controls {
     alpha: u8, scale: f64, fade_toolbar_during_show: bool, toolbar_icons_only: bool,
     sidebar_expand_minutes: u32,
     sidebar_startup_position: u8,
+    render_compat: bool,
+    render_backend: crate::app::RenderBackend,
+    preview_cache_enabled: bool,
+    preview_cache_pages: i32,
     classroom_timer_enabled: bool,
     recent_colors: Vec<u32>,
     threshold: f64, erase_scale: i32,
@@ -309,6 +313,10 @@ impl Controls {
             linked_show: app.wps_debug && app.wps_connected && app.wps_real_pos > 0,
             sidebar_expand_minutes: app.sidebar_expand_minutes,
             sidebar_startup_position: app.sidebar_startup_position,
+            render_compat: app.render_compat,
+            render_backend: app.render_backend,
+            preview_cache_enabled: app.preview_cache_enabled,
+            preview_cache_pages: app.preview_cache_pages,
             classroom_timer_enabled: app.classroom_timer_enabled,
             recent_colors: app.settings_ui.recent.clone(),
             theme: app.theme,
@@ -350,6 +358,13 @@ impl Controls {
         let resized = a.sb_scale != self.scale || a.classroom_timer_enabled != self.classroom_timer_enabled;
         a.sidebar_alpha = self.alpha;
         a.sb_scale = self.scale;
+        a.render_compat = self.render_compat;
+        a.render_backend = self.render_backend;
+        let cache_changed = a.preview_cache_enabled != self.preview_cache_enabled
+            || a.preview_cache_pages != self.preview_cache_pages;
+        a.preview_cache_enabled = self.preview_cache_enabled;
+        a.preview_cache_pages = self.preview_cache_pages;
+        if cache_changed { a.update_preview_cache_window(); }
         if a.classroom_timer_enabled != self.classroom_timer_enabled {
             a.classroom_timer_enabled = self.classroom_timer_enabled;
             if !a.classroom_timer_enabled { a.classroom_timer.disable(); }
@@ -399,7 +414,13 @@ impl Desktop {
         self.controls.theme.system_dark = crate::system_theme::dark();
         let saved = self.detached.iter().position(|(key, _)| key == &id)
             .and_then(|index| self.detached.remove(index)).map(|(_, app)| app);
-        let app = saved.unwrap_or_else(|| App::new(Pixmap::new(1, 1).unwrap(), 1920, 1080));
+        let app = saved.unwrap_or_else(|| {
+            let mut app = App::new(Pixmap::new(1, 1).unwrap(), 1920, 1080);
+            // Each layer-shell output owns its own App and cache state; load
+            // the persisted preferences before Controls syncs shared values.
+            app::load_settings(&mut app);
+            app
+        });
         let rt = Rt { backend, fonts: self.fonts.clone(), icon: self.icon.clone(),
             icon_big: self.icon_big.clone(), batching: Cell::new(true), dirty: RefCell::new(Vec::new()) };
         let mut output = Output { rt, app, ip: Ip::default(), timers: Timers::new(), launch_pending: self.starting };

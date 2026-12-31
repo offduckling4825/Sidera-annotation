@@ -380,6 +380,11 @@ impl Presenter {
         !self.failed
     }
 
+    /// True when a texture upload or uniform change still needs a present.
+    pub fn dirty(&self) -> bool {
+        self.dirty
+    }
+
     pub fn set_board(&mut self, board: Option<BoardUniforms>) {
         let data = board.as_ref().map(|board| board.data);
         if self.board_on != board.is_some() || self.last_board != data {
@@ -584,6 +589,18 @@ impl Presenter {
     }
 }
 
+/// Prefer a mailbox/relaxed queue over a deep FIFO queue. A FIFO swapchain can
+/// hold several frames before compositing, which shows up as smooth but visibly
+/// delayed annotation input on KWin/Wayland and X11 compositors.
+fn choose_present_mode(caps: &wgpu::SurfaceCapabilities) -> wgpu::PresentMode {
+    for mode in [wgpu::PresentMode::Mailbox, wgpu::PresentMode::FifoRelaxed] {
+        if caps.present_modes.contains(&mode) {
+            return mode;
+        }
+    }
+    wgpu::PresentMode::AutoVsync
+}
+
 fn choose_format(caps: &wgpu::SurfaceCapabilities) -> Option<wgpu::TextureFormat> {
     caps.formats
         .iter()
@@ -689,7 +706,7 @@ fn build_presenter(
             };
             config.format = format;
             config.alpha_mode = alpha_mode;
-            config.present_mode = wgpu::PresentMode::AutoVsync;
+            config.present_mode = choose_present_mode(&caps);
             // One frame in flight is enough for an annotation overlay and keeps
             // the pen from trailing behind the pointer by an extra refresh.
             config.desired_maximum_frame_latency = 1;

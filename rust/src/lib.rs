@@ -186,6 +186,8 @@ pub struct Ip {
     pub touch_over_ui: HashMap<i32, bool>,
     // 正在拖动的设置滑条
     pub slider: Option<ui::SliderId>,
+    /// Last repaint caused by a settings slider drag (~60 fps cap).
+    pub slider_redraw_at: i64,
     pub wb_slider: Option<WbSlider>,
     // Keep the original geometry until the initiating pointer is released.
     wb_before: Option<(i32, u8, app::CoordGuide)>,
@@ -234,6 +236,7 @@ impl Default for Ip {
             touch_ids: HashSet::new(),
             touch_over_ui: HashMap::new(),
             slider: None,
+            slider_redraw_at: 0,
             wb_slider: None,
             wb_before: None,
             wb_redraw_at: 0,
@@ -518,16 +521,12 @@ fn rect_of(app: &App, r: R, pad: i32) -> Option<IRect> {
 }
 
 fn whiteboard_input(app: &App) -> bool {
-    app.whiteboard && !app.avoid_active && !app.launch.active() && app.settings_ui.window_size().is_none()
+    app.whiteboard && !app.launch.active() && app.settings_ui.window_size().is_none()
 }
 
 pub fn apply_input_shape(rt: &Rt, app: &App) {
     rt.backend.set_whiteboard_input(whiteboard_input(app));
     if app.settings_ui.window_size().is_some() {
-        rt.set_input_region(&[], false);
-        return;
-    }
-    if app.avoid_active {
         rt.set_input_region(&[], false);
         return;
     }
@@ -817,7 +816,7 @@ pub fn collapse_sidebars(rt: &Rt, app: &mut App) {
 }
 
 pub fn expand_sidebars(rt: &Rt, app: &mut App) {
-    if app.avoid_active || !app.collapsed {
+    if !app.collapsed {
         return;
     }
     app.set_sidebar_collapsed(false);
@@ -835,7 +834,6 @@ pub fn expand_sidebars(rt: &Rt, app: &mut App) {
 fn tick_sidebar_countdown(rt: &Rt, app: &mut App, now: Instant) {
     let Some(remaining) = app.sidebar_countdown_at(now) else { return };
     let changed = std::mem::replace(&mut app.sidebar_countdown, remaining) != remaining;
-    if app.avoid_active { return; }
     if remaining == 0 {
         expand_sidebars(rt, app);
     } else if changed && !ui::sidebar_animating(app) && !app.launch.active()
@@ -845,7 +843,7 @@ fn tick_sidebar_countdown(rt: &Rt, app: &mut App, now: Instant) {
 }
 
 pub fn toggle_collapse(rt: &Rt, app: &mut App) {
-    if app.avoid_active || app.whiteboard { return; }
+    if app.whiteboard { return; }
     if app.collapsed {
         expand_sidebars(rt, app);
     } else {
@@ -1822,6 +1820,17 @@ fn set_sidebar_drag_feedback(rt: &Rt, app: &mut App, feedback: Option<ui::Sideba
     for right in [false, true] { rt.redraw(app, ui::sidebar_rect(app, right)); }
 }
 
+fn redraw_settings_slider(rt: &Rt, app: &App, row: R, id: ui::SliderId,
+    old_sidebars: [R; 2]) {
+    rt.redraw(app, row.with_paint_margin());
+    if matches!(id, ui::SliderId::Alpha | ui::SliderId::Scale | ui::SliderId::Position) {
+        for old in old_sidebars { rt.redraw(app, old); }
+        for right in [false, true] {
+            rt.redraw(app, ui::sidebar_rect(app, right));
+        }
+    }
+}
+
 fn adjust_guide_slider(app: &mut App, field: WbSlider, x: i32) {
     let fraction = ui::whiteboard_fraction_at(app, field, x);
     if let Some(g) = app.coord.as_mut() { field.set_fraction(g, fraction); }
@@ -2106,9 +2115,11 @@ fn activate_press(
     if app.settings_open {
         // 先判断滑条（拖动），再判断开关/按钮
         if let Some(def) = ui::settings_slider_hit(app, x, y) {
+            let old_sidebars = [ui::sidebar_input_rect(app, false), ui::sidebar_input_rect(app, true)];
             apply_slider(app, def.id, def.value_at(x));
             ip.slider = Some(def.id);
-            rt.redraw_full(app);
+            ip.slider_redraw_at = now_ms();
+            redraw_settings_slider(rt, app, def.row, def.id, old_sidebars);
             return;
         }
         if let Some(hit) = ui::settings_hit(app, x, y) {
@@ -2389,7 +2400,7 @@ pub fn handle_btn(rt: &Rt, app: &mut App, wps: Option<&WpsBridge>, k: Btn, right
 }
 
 fn redraw_tool_tracks(rt: &Rt, app: &App) {
-    if app.collapsed || app.avoid_active { return; }
+    if app.collapsed { return; }
     for right in [false, true] {
         rt.redraw(app, ui::tool_track_rect(app, right).with_paint_margin());
     }
@@ -2569,7 +2580,7 @@ pub fn on_motion(rt: &Rt, app: &mut App, ip: &mut Ip, x: i32, y: i32) {
                 _ => None,
             };
             let still_visible = !app.collapsed && app.sb_height() > app.screen_h
-                && !app.avoid_active && !app.settings_open && !app.settings_ui.modal()
+                && !app.settings_open && !app.settings_ui.modal()
                 && !app.process_block_open && !app.show_diag && !app.confirm_quit && !app.show_input_group_prompt;
             if let Some(right) = side.filter(|_| still_visible) {
                 ip.pending_ui = None;
@@ -2604,18 +2615,17 @@ pub fn on_motion(rt: &Rt, app: &mut App, ip: &mut Ip, x: i32, y: i32) {
         }
         return;
     }
-    // 设置面板滑条拖动：只重绘设置面板区域（约 5ms，而非整屏 ~58ms）
+    // 设置面板滑条拖动：只重绘本次变化的行和受影响的侧栏，并限到约 60fps。
     if let Some(id) = ip.slider {
         if let Some(def) = ui::settings_sliders(app).into_iter().find(|s| s.id == id) {
-            let old_sidebars = [ui::sidebar_input_rect(app, false), ui::sidebar_input_rect(app, true)];
+            let now = now_ms();
+            let due = now - ip.slider_redraw_at >= 16;
+            let old_sidebars = due.then(||
+                [ui::sidebar_input_rect(app, false), ui::sidebar_input_rect(app, true)]);
             apply_slider(app, id, def.value_at(x));
-            rt.redraw(app, ui::settings_rect(app));
-            // 透明度/大小会改变侧栏本身，需一并重绘两侧栏
-            if matches!(id, ui::SliderId::Alpha | ui::SliderId::Scale | ui::SliderId::Position) {
-                for old in old_sidebars { rt.redraw(app, old); }
-                for right in [false, true] {
-                    rt.redraw(app, ui::sidebar_rect(app, right));
-                }
+            if let (true, Some(old_sidebars)) = (due, old_sidebars) {
+                ip.slider_redraw_at = now;
+                redraw_settings_slider(rt, app, def.row, id, old_sidebars);
             }
         }
         return;
@@ -3529,8 +3539,8 @@ pub fn tick_shared(rt: &Rt, app: &mut App, ip: &mut Ip,
         }
     }
 
-    // Seewo Whiteboard 5 / Sapientia: collapse the sidebar and keep it closed
-    // while either whiteboard window is visible; restoring is deliberate and immediate.
+    // Seewo Whiteboard 5 / Sapientia: auto-collapse the sidebar when either
+    // whiteboard window appears. The user may still expand it manually.
     if t.last_avoid.elapsed() >= Duration::from_millis(500) {
         t.last_avoid = Instant::now();
         let avoid = rt.backend.avoid_window_active();
@@ -3645,7 +3655,7 @@ pub fn tick_shared(rt: &Rt, app: &mut App, ip: &mut Ip,
     let actions_changed = app.advance_restore_at(presentation_frame) || t.undo_available != undo_available;
     t.undo_available = undo_available;
     if actions_changed && app.drawing_tools.expanded()
-        && !app.collapsed && !app.avoid_active && !ui::sidebar_animating(app) {
+        && !app.collapsed && !ui::sidebar_animating(app) {
         for right in [false, true] {
             rt.redraw(app, ui::drawing_actions_rect(app, right).with_paint_margin());
         }

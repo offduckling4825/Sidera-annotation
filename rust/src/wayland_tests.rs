@@ -150,6 +150,18 @@ fn plasma_active_window_only_marks_wps_presentations_as_foreground() {
 }
 
 #[test]
+fn plasma_window_class_check_keeps_app_id_alongside_xwayland_fields() {
+    let active = 0x1;
+    let wps = "演示文稿1 - WPS 演示";
+    // XWayland-style fields must not mask a native Wayland app_id.
+    assert!(plasma_window_is_active_wps(active, "wps-office-wpp", "some-other", "Other", wps));
+    assert!(plasma_window_is_active_wps(active, "wpsoffice", "easinote", "EasiNote", wps));
+    assert_eq!(crate::wps::avoid_toolbar_window_classes(&["easinote", "", ""]), true);
+    assert_eq!(crate::wps::avoid_toolbar_window_classes(&["", "sapientia\0Sapientia", ""]), true);
+    assert_eq!(crate::wps::avoid_toolbar_window_classes(&["wpsoffice", "", ""]), false);
+}
+
+#[test]
 fn output_transform_controls_touch_rotation() {
     use wayland_client::protocol::wl_output::Transform;
     assert_eq!(touch_rotation(Transform::Normal), 0);

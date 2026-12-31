@@ -74,6 +74,7 @@ impl Drop for SeatDevices {
 }
 struct PlasmaWindow {
     _proxy: OrgKdePlasmaWindow,
+    uuid: String,
     title: String,
     app_id: String,
     resource_name: String,
@@ -86,11 +87,19 @@ fn plasma_window_is_active_wps(state: u32, app_id: &str, resource_name: &str,
     if state & 0x1 == 0 {
         return false;
     }
-    if resource_name.is_empty() && resource_class.is_empty() {
-        crate::wps::presentation_window(app_id, title)
-    } else {
-        crate::wps::presentation_window(&format!("{resource_name}\0{resource_class}"), title)
-    }
+    // Native Wayland windows report app_id; XWayland windows report
+    // resource_name/resource_class. Check both instead of letting an unrelated
+    // XWayland field mask the native app_id (or vice versa).
+    crate::wps::presentation_window(app_id, title)
+        || (!resource_name.is_empty() || !resource_class.is_empty())
+            && crate::wps::presentation_window(
+                &format!("{resource_name}\0{resource_class}"), title)
+}
+
+fn plasma_window_avoids_toolbar(window: &PlasmaWindow) -> bool {
+    crate::wps::avoid_toolbar_window_classes(&[
+        &window.app_id, &window.resource_name, &window.resource_class,
+    ])
 }
 
 struct WlState {
@@ -121,8 +130,10 @@ struct WlState {
     evdev_sizes_tried: bool,
     plasma_manager: Option<OrgKdePlasmaWindowManagement>,
     plasma_windows: HashMap<u32, PlasmaWindow>,
+    stacking_order: Option<OrgKdePlasmaStackingOrder>,
     wps_foreground: Rc<Cell<Option<bool>>>,
     wps_fullscreen: Rc<Cell<bool>>,
+    avoid_window: Rc<Cell<bool>>,
     gpu_enabled: bool,
     backend_pref: crate::app::RenderBackend,
 }
@@ -249,7 +260,8 @@ impl WlState {
             board_input:Cell::new(false),text_input:Cell::new(false),
             gpu_wanted:self.gpu_enabled,backend_pref:self.backend_pref,gpu:RefCell::new(None),gpu_tried:Cell::new(false),
             gpu_last_present:Cell::new(None),board:RefCell::new(None),
-            wps_foreground:self.wps_foreground.clone(),wps_fullscreen:self.wps_fullscreen.clone() };
+            wps_foreground:self.wps_foreground.clone(),wps_fullscreen:self.wps_fullscreen.clone(),
+            avoid_window:self.avoid_window.clone() };
         self.desktop.add(id.clone(),Box::new(platform));
         self.surfaces.push(OutputSurface {id,output,surface,fractional});
         // No input or pixels before the compositor acknowledges the layer size.
@@ -300,6 +312,7 @@ impl WlState {
         if self.plasma_manager.is_none() {
             self.wps_foreground.set(None);
             self.wps_fullscreen.set(false);
+            self.avoid_window.set(false);
             return;
         }
         // org_kde_plasma_window_management.state: active = 0x1, fullscreen = 0x8.
@@ -320,6 +333,30 @@ impl WlState {
         }
         self.wps_foreground.set(Some(foreground));
         self.wps_fullscreen.set(fullscreen);
+        let avoid = self.plasma_windows.values().any(plasma_window_avoids_toolbar);
+        self.avoid_window.set(avoid);
+    }
+
+    fn track_plasma_window(&mut self, manager: &OrgKdePlasmaWindowManagement,
+                           uuid: String, qh: &QueueHandle<Self>) {
+        if self.plasma_windows.len() >= 128
+            || self.plasma_windows.values().any(|window| window.uuid == uuid) {
+            return;
+        }
+        let window = manager.get_window_by_uuid(uuid.clone(), qh, ());
+        let key = window.id().protocol_id();
+        self.plasma_windows.insert(key, PlasmaWindow {
+            _proxy: window, uuid, title: String::new(), app_id: String::new(),
+            resource_name: String::new(), resource_class: String::new(), state: 0,
+        });
+        self.refresh_wps_state();
+    }
+
+    fn request_stacking_order(&mut self, manager: &OrgKdePlasmaWindowManagement,
+                              qh: &QueueHandle<Self>) {
+        if manager.version() >= 17 {
+            self.stacking_order = Some(manager.get_stacking_order(qh, ()));
+        }
     }
 
     fn workspace_bounds(&self) -> Option<(f64, f64, f64, f64)> {
@@ -728,15 +765,31 @@ impl wayland_client::Dispatch<OrgKdePlasmaWindowManagement, ()> for WlState {
     fn event(state: &mut Self, manager: &OrgKdePlasmaWindowManagement,
              event: <OrgKdePlasmaWindowManagement as wayland_client::Proxy>::Event,
              _: &(), _: &Connection, qh: &QueueHandle<Self>) {
-        if let pwm::org_kde_plasma_window_management::Event::WindowWithUuid { uuid, .. } = event {
-            if state.plasma_windows.len() >= 128 { return; }
-            let window = manager.get_window_by_uuid(uuid, qh, ());
-            let key = window.id().protocol_id();
-            state.plasma_windows.entry(key).or_insert_with(|| PlasmaWindow {
-                _proxy: window, title: String::new(), app_id: String::new(),
-                resource_name: String::new(), resource_class: String::new(), state: 0,
-            });
-            state.refresh_wps_state();
+        use pwm::org_kde_plasma_window_management::Event;
+        match event {
+            Event::WindowWithUuid { uuid, .. } => state.track_plasma_window(manager, uuid, qh),
+            Event::StackingOrderUuidChanged { uuids } => {
+                for uuid in uuids.split(';').filter(|uuid| !uuid.is_empty()) {
+                    state.track_plasma_window(manager, uuid.to_string(), qh);
+                }
+            }
+            Event::StackingOrderChanged2 => state.request_stacking_order(manager, qh),
+            _ => {}
+        }
+    }
+}
+impl wayland_client::Dispatch<OrgKdePlasmaStackingOrder, ()> for WlState {
+    fn event(state: &mut Self, _: &OrgKdePlasmaStackingOrder,
+             event: <OrgKdePlasmaStackingOrder as wayland_client::Proxy>::Event,
+             _: &(), _: &Connection, qh: &QueueHandle<Self>) {
+        use pwm::org_kde_plasma_stacking_order::Event;
+        match event {
+            Event::Window { uuid } => {
+                if let Some(manager) = state.plasma_manager.clone() {
+                    state.track_plasma_window(&manager, uuid, qh);
+                }
+            }
+            Event::Done => state.stacking_order = None,
         }
     }
 }
@@ -791,7 +844,10 @@ pub fn run(prepared:PreparedWayland,fonts:Fonts,icon:Option<Pixmap>,icon_big:Opt
     let vp_manager = registry_state.bind_one::<ZwlrVirtualPointerManagerV1,WlState,()>(&qh,2..=2,()).ok();
     let fs_manager = registry_state.bind_one::<WpFractionalScaleManagerV1,WlState,()>(&qh,1..=1,()).ok();
     let viewporter = registry_state.bind_one::<WpViewporter,WlState,()>(&qh,1..=1,()).ok();
-    let plasma_manager = registry_state.bind_one::<OrgKdePlasmaWindowManagement,WlState,()>(&qh,17..=23,()).ok();
+    // Bind from 12 (window UUID support) so older KWin sessions still expose
+    // window identities; newer versions add stacking-order snapshots and
+    // resource_class_changed (23).
+    let plasma_manager = registry_state.bind_one::<OrgKdePlasmaWindowManagement,WlState,()>(&qh,12..=23,()).ok();
     // GPU presentation is the default on Wayland as well (prefer OpenGL then
     // Vulkan on Unix). The presenter is throttled and falls back to tiny-skia
     // automatically when no adapter, surface or frame works. Compatibility mode
@@ -805,9 +861,16 @@ pub fn run(prepared:PreparedWayland,fonts:Fonts,icon:Option<Pixmap>,icon_big:Opt
         vk:Rc::new(RefCell::new(None)),uinput:Rc::new(RefCell::new(crate::uinput::KeyInjector::new())),
         surfaces:Vec::new(),seats:Vec::new(),next_touch:0,desktop:Desktop::new(fonts,icon,icon_big,single),
         evdev_sizes:None,evdev_contacts:HashMap::new(),evdev_reference:(1.0,1.0),evdev_sizes_tried:false,
-        plasma_manager,plasma_windows:HashMap::new(),
+        plasma_manager,plasma_windows:HashMap::new(),stacking_order:None,
         wps_foreground:Rc::new(Cell::new(None)),wps_fullscreen:Rc::new(Cell::new(false)),
+        avoid_window:Rc::new(Cell::new(false)),
         gpu_enabled,backend_pref:crate::gpu::preferred_backend()};
+    // Existing windows are not replayed by window_with_uuid on bind in v17+;
+    // ask for the current stacking order once so WPS/Seewo already running is
+    // recognised immediately.
+    if let Some(manager) = state.plasma_manager.clone() {
+        state.request_stacking_order(&manager, &qh);
+    }
     let mut event_loop: EventLoop<WlState> = EventLoop::try_new()?;
     let handle = event_loop.handle();
     WaylandSource::new(conn.clone(),event_queue).insert(handle.clone())?;

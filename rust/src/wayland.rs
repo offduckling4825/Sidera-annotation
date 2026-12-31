@@ -89,6 +89,7 @@ mod pwm {
 }
 use pwm::org_kde_plasma_window_management::OrgKdePlasmaWindowManagement;
 use pwm::org_kde_plasma_window::OrgKdePlasmaWindow;
+use pwm::org_kde_plasma_stacking_order::OrgKdePlasmaStackingOrder;
 
 /// 内嵌的 xkb keymap（构建期用 xkbcli 生成，避免运行时依赖 libxkbcommon）
 const KEYMAP_XKB: &str = include_str!("keymap.xkb");
@@ -320,6 +321,7 @@ pub struct WlPlat {
     board: RefCell<Option<crate::gpu::BoardUniforms>>,
     wps_foreground: Rc<Cell<Option<bool>>>,
     wps_fullscreen: Rc<Cell<bool>>,
+    avoid_window: Rc<Cell<bool>>,
 }
 
 impl WlPlat {
@@ -479,25 +481,27 @@ impl Backend for WlPlat {
     }
     fn flush(&self) {
         if self.gpu_wanted && self.gpu.borrow().is_some() {
-            let now = std::time::Instant::now();
-            // The wgpu GL path on Wayland may enqueue swapchain frames faster
-            // than the compositor consumes them (the input loop can run well
-            // above 60 Hz). Cap presents to one per refresh; pending dirty
-            // regions stay in the presenter and are shown on the next tick.
-            let due = self.gpu_last_present.get().is_none_or(|last| {
-                now.duration_since(last) >= std::time::Duration::from_millis(17)
-            });
-            if due {
-                let mut presenter = self.gpu.borrow_mut().take().unwrap();
-                presenter.set_board(self.board.borrow().clone());
-                if presenter.flush() {
-                    *self.gpu.borrow_mut() = Some(presenter);
-                    self.gpu_last_present.set(Some(now));
-                } else {
-                    log::warn!("[GPU] Wayland surface 不可用，回退到 tiny-skia");
-                    let (w, h) = self.dims.get();
-                    self.dirty.set(Some((0, 0, w, h)));
-                    self.frames.borrow_mut().mark(0, 0, w, h);
+            // Only pace actual frames. Polling an idle presenter must not move
+            // the frame deadline forward, otherwise the first whiteboard edit
+            // after idle waits an extra refresh.
+            let pending = self.gpu.borrow().as_ref().is_some_and(|gpu| gpu.dirty());
+            if pending {
+                let now = std::time::Instant::now();
+                let due = self.gpu_last_present.get().is_none_or(|last| {
+                    now.duration_since(last) >= std::time::Duration::from_millis(15)
+                });
+                if due {
+                    let mut presenter = self.gpu.borrow_mut().take().unwrap();
+                    presenter.set_board(self.board.borrow().clone());
+                    if presenter.flush() {
+                        *self.gpu.borrow_mut() = Some(presenter);
+                        self.gpu_last_present.set(Some(now));
+                    } else {
+                        log::warn!("[GPU] Wayland surface 不可用，回退到 tiny-skia");
+                        let (w, h) = self.dims.get();
+                        self.dirty.set(Some((0, 0, w, h)));
+                        self.frames.borrow_mut().mark(0, 0, w, h);
+                    }
                 }
             }
             if self.input_dirty.replace(false) {
@@ -619,6 +623,9 @@ impl Backend for WlPlat {
     }
     fn is_presentation_fullscreen(&self) -> bool {
         self.wps_fullscreen.get()
+    }
+    fn avoid_window_active(&self) -> bool {
+        self.avoid_window.get()
     }
     fn presentation_foreground(&self) -> Option<bool> {
         self.wps_foreground.get()

@@ -47,6 +47,15 @@ pub fn presentation_window(window_class: &str, title: &str) -> bool {
     presentation_title(title)
 }
 
+/// Window classes used by Seewo Whiteboard 5 / Sapientia. These windows take
+/// over the screen; Sidera only auto-collapses its sidebars and leaves the
+/// toolbar usable when the user deliberately opens it.
+pub fn avoid_toolbar_window_classes(names: &[&str]) -> bool {
+    names.iter().any(|value| value.split('\0').any(|field| {
+        matches!(field.trim().to_ascii_lowercase().as_str(), "easinote" | "sapientia")
+    }))
+}
+
 #[derive(Clone, Debug)]
 pub enum WpsEvent {
     SlideshowBegin(i32),

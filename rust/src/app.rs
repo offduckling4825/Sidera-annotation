@@ -54,7 +54,10 @@ pub const MAX_PREVIEW_CACHE_PAGES: i32 = 10;
 pub const MAX_UNDO: usize = 12;
 /// 撤回瓦片边长（像素）；内存与笔迹覆盖面积成正比，而非整张画布
 pub const UNDO_TILE: i32 = 128;
-pub const CACHE_BOARD: i32 = 10;
+pub const CACHE_BOARD: i32 = 40;
+/// The whiteboard keeps the current page plus 7 neighbours (15 pages total)
+/// in memory regardless of the WPS annotation preview-cache preference.
+pub const WHITEBOARD_MEMORY_RADIUS: i32 = 7;
 pub const PALM_ERASE_WIDTH: i32 = 64;
 pub const STROKE_RAMP_MS: i64 = 600;
 pub const STROKE_MIN_SCALE: f64 = 0.85;
@@ -653,7 +656,7 @@ impl App {
         self.settings_open && self.settings_ui.tab == crate::settings_state::Tab::Appearance
     }
     pub(crate) fn toolbar_can_fade(&self) -> bool {
-        self.fade_toolbar_during_show && !self.whiteboard && !self.launch.active() && !self.avoid_active
+        self.fade_toolbar_during_show && !self.whiteboard && !self.launch.active()
             && !self.settings_open && !self.process_block_open && !self.confirm_quit
             && !self.show_diag && !self.show_input_group_prompt && !self.pen_popup_visible
             && !self.eraser_popup_visible && self.page_picker.is_none()
@@ -1000,7 +1003,7 @@ impl App {
     pub(crate) fn advance_restore_at(&mut self, now: std::time::Instant) -> bool {
         // During drawer expansion the available height already animates the key.
         let animate = self.drawing_tools.expanded() && !self.drawing_tools.animating()
-            && !self.collapsed && !self.avoid_active;
+            && !self.collapsed;
         self.restore_transition.advance_at(self.can_restore_cleared(), self.merged_restore(), animate, now)
     }
 
@@ -1176,10 +1179,15 @@ impl App {
     }
 
     pub(crate) fn update_preview_cache_window(&mut self) {
-        let centre = self.current_slide;
         let radius = self.preview_cache_radius();
-        for cache in [&mut self.slide_cache, &mut self.whiteboard_cache] {
-            if radius > 0 { cache.set_window(centre, radius); } else { cache.clear_window(); }
+        if self.whiteboard {
+            self.whiteboard_cache.set_window(self.current_slide, WHITEBOARD_MEMORY_RADIUS);
+            if radius > 0 { self.slide_cache.set_window(self.saved_slide, radius); }
+            else { self.slide_cache.clear_window(); }
+        } else {
+            if radius > 0 { self.slide_cache.set_window(self.current_slide, radius); }
+            else { self.slide_cache.clear_window(); }
+            self.whiteboard_cache.set_window(self.whiteboard_slide, WHITEBOARD_MEMORY_RADIUS);
         }
     }
 
