@@ -3009,7 +3009,7 @@ mod tests {
                     let pixels = render_region(&a, &fonts, None, r.x, r.y, r.w, r.h).unwrap();
                     let palette = a.theme.palette();
                     let edge_fill = if panel == 0 {
-                        theme::mix(palette.paper, palette.surface, 0.65)
+                        theme::mix(palette.paper, palette.surface, 0.72)
                     } else {
                         palette.paper
                     };

@@ -19,28 +19,28 @@ impl Preference {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Accent { #[default] Teal, Blue, Green, Amber, Violet, Rose, Custom(u32) }
+pub enum Accent { #[default] Ice, Teal, Blue, Green, Amber, Violet, Rose, Custom(u32) }
 
 impl Accent {
     pub fn parse(value: &str) -> Option<Self> {
-        match value { "teal" => Some(Self::Teal), "blue" => Some(Self::Blue),
+        match value { "ice" => Some(Self::Ice), "teal" => Some(Self::Teal), "blue" => Some(Self::Blue),
             "green" => Some(Self::Green), "amber" => Some(Self::Amber),
             "violet" => Some(Self::Violet), "rose" => Some(Self::Rose),
             _ => value.strip_prefix('#').filter(|v| v.len() == 6)
                 .and_then(|v| u32::from_str_radix(v, 16).ok()).map(Self::Custom) }
     }
     pub fn key(self) -> String {
-        match self { Self::Teal => "teal".into(), Self::Blue => "blue".into(), Self::Green => "green".into(),
+        match self { Self::Ice => "ice".into(), Self::Teal => "teal".into(), Self::Blue => "blue".into(), Self::Green => "green".into(),
             Self::Amber => "amber".into(), Self::Violet => "violet".into(), Self::Rose => "rose".into(),
             Self::Custom(rgb) => format!("#{:06X}", rgb & 0xFFFFFF) }
     }
     pub fn label(self) -> &'static str {
-        match self { Self::Teal => "青绿", Self::Blue => "蓝色", Self::Green => "绿色",
+        match self { Self::Ice => "冰蓝", Self::Teal => "青绿", Self::Blue => "蓝色", Self::Green => "绿色",
             Self::Amber => "琥珀", Self::Violet => "紫色", Self::Rose => "玫红", Self::Custom(_) => "自定义" }
     }
     pub fn next(self) -> Self {
-        match self { Self::Teal => Self::Blue, Self::Blue => Self::Green, Self::Green => Self::Amber,
-            Self::Amber => Self::Violet, Self::Violet => Self::Rose, Self::Rose | Self::Custom(_) => Self::Teal }
+        match self { Self::Ice => Self::Blue, Self::Teal => Self::Blue, Self::Blue => Self::Violet, Self::Green => Self::Amber,
+            Self::Amber => Self::Violet, Self::Violet => Self::Rose, Self::Rose | Self::Custom(_) => Self::Ice }
     }
     pub fn rgb(self) -> u32 { if let Self::Custom(rgb) = self { rgb & 0xFFFFFF } else { self.colors(false).0 } }
     fn colors(self, dark: bool) -> (u32, u32, u32) {
@@ -56,7 +56,9 @@ impl Accent {
                 }
                 (accent, tint, mix(surface, accent, 0.48))
             }
+            (Self::Ice, false) => (0x006B8F, 0xC4EAF6, 0x4EA9C4),
             (Self::Teal, false) => (0x216F62, 0xDCEEE5, 0x8DB5A3),
+            (Self::Ice, true) => (0x35D0FF, 0x0D3442, 0x1C6E87),
             (Self::Teal, true) => (0x8CD6B5, 0x294D40, 0x5E9C82),
             (Self::Blue, false) => (0x2C5FA8, 0xDCE8F7, 0x8FB2D8),
             (Self::Blue, true) => (0x9CC7FF, 0x233A5A, 0x5D87B3),
@@ -113,23 +115,23 @@ impl Palette {
 }
 
 pub const LIGHT: Palette = Palette {
-    paper: 0xFCFCFD, surface: 0xF1F2F5, border: 0xD5D7DD,
-    text: 0x25262B, muted: 0x62646D,
-    disabled_surface: 0xECEDEF, disabled_border: 0xD7D9DE, disabled_ink: 0x92959F,
-    accent: 0x216F62, accent_light: 0xDCEEE5, accent_line: 0x8DB5A3, on_accent: 0xFFFFFF,
-    success: 0x2F774C, on_success: 0xFFFFFF,
-    danger: 0xA44234, danger_light: 0xF8E9E3, warning: 0x906017, warning_light: 0xFFF0D7,
-    eraser: 0xD5E5EB, splash_header: 0xF0F1F5,
+    paper: 0xF7F9FB, surface: 0xE7EDF3, border: 0xC8D2DD,
+    text: 0x0D1722, muted: 0x536274,
+    disabled_surface: 0xE2E8EF, disabled_border: 0xD0D9E2, disabled_ink: 0x7D8B9A,
+    accent: 0x006B8F, accent_light: 0xC4EAF6, accent_line: 0x4EA9C4, on_accent: 0xFFFFFF,
+    success: 0x1F6E4B, on_success: 0xFFFFFF,
+    danger: 0xB4233A, danger_light: 0xF7DDE2, warning: 0x6F5300, warning_light: 0xF3EBCB,
+    eraser: 0xCFE0EA, splash_header: 0xE8EEF4,
 };
 
 pub const DARK: Palette = Palette {
-    paper: 0x202126, surface: 0x2B2D34, border: 0x4A4D58,
-    text: 0xF2F2F5, muted: 0xBFC1CA,
-    disabled_surface: 0x27292F, disabled_border: 0x383B45, disabled_ink: 0x858995,
-    accent: 0x8CD6B5, accent_light: 0x294D40, accent_line: 0x5E9C82, on_accent: 0x000000,
-    success: 0x8CD0A0, on_success: 0x000000,
-    danger: 0xFFAB98, danger_light: 0x4B2D29, warning: 0xF0C784, warning_light: 0x473A25,
-    eraser: 0x476578, splash_header: 0x292B32,
+    paper: 0x0F141B, surface: 0x151C25, border: 0x283341,
+    text: 0xE7EEF6, muted: 0x8A98AA,
+    disabled_surface: 0x121820, disabled_border: 0x222B36, disabled_ink: 0x5F6D7D,
+    accent: 0x35D0FF, accent_light: 0x0D3442, accent_line: 0x1C6E87, on_accent: 0x00131C,
+    success: 0x62D6A0, on_success: 0x002114,
+    danger: 0xFF6B81, danger_light: 0x3C1A22, warning: 0xE8C56A, warning_light: 0x3A321C,
+    eraser: 0x334D5C, splash_header: 0x0B1016,
 };
 
 pub fn mix(a: u32, b: u32, t: f32) -> u32 {
@@ -200,7 +202,7 @@ mod tests {
             let (a, b) = (luminance(a), luminance(b));
             (a.max(b) + 0.05) / (a.min(b) + 0.05)
         };
-        for accent in [Accent::Teal, Accent::Blue, Accent::Green, Accent::Amber, Accent::Violet, Accent::Rose] {
+        for accent in [Accent::Ice, Accent::Teal, Accent::Blue, Accent::Green, Accent::Amber, Accent::Violet, Accent::Rose] {
             for dark in [false, true] {
                 let p = Theme { preference: if dark { Preference::Dark } else { Preference::Light }, system_dark: dark, accent }.palette();
                 for (fg, bg) in [(p.accent, p.accent_light), (p.on_accent, p.accent)] {

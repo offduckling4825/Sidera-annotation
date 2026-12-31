@@ -2241,6 +2241,7 @@ mod theme_tests {
     #[test]
     fn theme_accent_roundtrips_through_settings() {
         for accent in [
+            crate::ui_theme::Accent::Ice,
             crate::ui_theme::Accent::Teal,
             crate::ui_theme::Accent::Blue,
             crate::ui_theme::Accent::Green,

@@ -16,16 +16,21 @@ pub(crate) fn repository_slug() -> &'static str {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab { #[default] Appearance, Addins, General, Experimental, Developer, About }
 impl Tab {
-    pub const ALL: [Self; 6] = [Self::General, Self::Appearance, Self::Addins, Self::Experimental, Self::Developer, Self::About];
+    pub const ALL: [Self; 6] = [Self::Appearance, Self::General, Self::Addins, Self::Experimental, Self::Developer, Self::About];
     pub fn index(self) -> usize { Self::ALL.iter().position(|t| *t == self).unwrap_or(0) }
     pub fn label(self) -> &'static str { match self { Self::Appearance => "外观", Self::Addins => "加载项", Self::General => "常规", Self::Experimental => "实验性功能", Self::Developer => "开发者选项", Self::About => "关于" } }
+    pub fn code(self) -> &'static str { match self {
+        Self::Appearance => "APPEARANCE", Self::Addins => "WPS BRIDGE",
+        Self::General => "SYSTEM", Self::Experimental => "LAB",
+        Self::Developer => "DEVELOPER", Self::About => "ABOUT",
+    } }
     pub fn subtitle(self) -> &'static str { match self {
-        Self::Appearance => "让颜色与工具栏适合你的课堂",
-        Self::Addins => "修改不当可能导致 WPS 联动异常",
-        Self::General => "启动、显示与课堂工具",
+        Self::Appearance => "显示模式、主题色与工具栏外观",
+        Self::Addins => "WPS 联动登记与连接状态",
+        Self::General => "启动、渲染与课堂工具",
         Self::Experimental => "默认关闭，仅在有需要时开启",
         Self::Developer => "调整手掌擦除和画笔面板的轻点判定",
-        Self::About => "一起把课堂工具做得更好",
+        Self::About => "版本、许可与项目信息",
     } }
 }
 

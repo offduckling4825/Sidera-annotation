@@ -1806,7 +1806,9 @@ fn handle_picker(rt: &Rt, app: &mut App, ip: &mut Ip, hit: settings_state::Picke
         PickerHit::Cancel => app.settings_ui.overlay_closing_at = now_ms(),
         PickerHit::Apply => {
             if let Some(rgb) = app.settings_ui.picker.as_ref().map(ColorDraft::rgb) {
-                save_theme_selection(app, ui_theme::Theme { accent: ui_theme::Accent::Custom(rgb), ..app.theme });
+                let accent = settings_panel::PRESETS.iter().copied()
+                    .find(|preset| preset.rgb() == rgb).unwrap_or(ui_theme::Accent::Custom(rgb));
+                save_theme_selection(app, ui_theme::Theme { accent, ..app.theme });
                 app.settings_ui.overlay_closing_at = now_ms();
             }
         }

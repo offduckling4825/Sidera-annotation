@@ -167,29 +167,37 @@ pub fn wrapped(fonts:&Fonts,value:&str,px:f32,width:i32)->Vec<String> {
     let mut out=Vec::new();for paragraph in value.lines(){let mut line=String::new();for ch in paragraph.chars(){let mut next=line.clone();next.push(ch);if !line.is_empty()&&fonts.text_width(&next,px)>width.max(1) as f32 {out.push(line);line=String::new();}line.push(ch);}out.push(line);}out
 }
 pub fn button(ctx:&mut Ctx,fonts:&Fonts,r:R,label:&str,primary:bool) {
-    let p=ctx.palette;let visual=R {y:r.y+(r.h-r.h.min(32))/2,h:r.h.min(32),..r};
-    ui::surface(ctx,visual,6.0,c(if primary {p.accent}else{p.paper}),c(if primary {p.accent}else{p.border}));
-    ctx.text_center(fonts,visual,&fitted(fonts,label,15.0,r.w-10),15.0,c(if primary {p.on_accent}else{p.text}));
+    let p=ctx.palette;
+    let visual=R {y:r.y+(r.h-r.h.min(34))/2,h:r.h.min(34),..r};
+    let (fill,border,ink)=if primary {(c(p.accent),c(p.accent),p.on_accent)} else {(c(p.surface),alpha(p.control_border(),210),p.text)};
+    ui::surface(ctx,visual,9.0,fill,border);
+    ctx.text_center(fonts,visual,&fitted(fonts,label,14.0,r.w-12),14.0,c(ink));
 }
 pub fn toggle(ctx:&mut Ctx,app:&App,r:R,control:ui::Control,on:bool) {
     let p=ctx.palette;let t=app.settings_ui.toggle_value(control,on);
-    let sw=R {x:r.x+r.w-50,y:r.y+(r.h-20)/2,w:34,h:20};
-    ctx.fill_round(sw,10.0,c(theme::mix(p.border,p.accent,t)));
-    ctx.fill_circle((sw.x+10) as f32+14.0*t,(sw.y+10) as f32,7.0,c(if t>0.5 {p.on_accent}else{p.paper}));
+    let sw=R {x:r.x+r.w-56,y:r.y+(r.h-22)/2,w:38,h:22};
+    let track=theme::mix(p.border,p.accent,t);
+    ctx.fill_round(sw,11.0,c(track));
+    if t<0.5 {ctx.stroke_round(R {x:sw.x+1,y:sw.y+1,w:sw.w-2,h:sw.h-2},10.0,alpha(p.control_border(),140),1.0);}
+    let knob=(sw.x+11) as f32+16.0*t;
+    ctx.fill_circle(knob,(sw.y+11) as f32,8.0,c(if t>0.5 {p.on_accent} else {p.muted}));
 }
 fn page_cache_row(ctx:&mut Ctx,fonts:&Fonts,app:&App,r:R) {
     let detail=if r.w>=460 {"当前页前后各保留几页原图，其余写入 ~/.cache/sidera/pages"} else {"保留前后页原图，其余写磁盘"};
-    card(ctx,fonts,r,"页面预览缓存",detail,86);
+    card(ctx,fonts,r,"页面预览缓存",detail,74);
     toggle(ctx,app,r,ui::Control::Setting(SetHit::PreviewCache),app.preview_cache_enabled);
 }
 fn card(ctx:&mut Ctx,fonts:&Fonts,r:R,title:&str,detail:&str,trailing:i32) {
-    let p=ctx.palette;let x=r.x+14;let w=r.w-28-trailing;
-    if detail.is_empty() || r.h<46 {text(ctx,fonts,title,R {x,w,..r},17.0,p.text);}
-    else {text(ctx,fonts,title,R {x,y:r.y+(r.h-42)/2,w,h:23},17.0,p.text);text(ctx,fonts,detail,R {x,y:r.y+(r.h-42)/2+23,w,h:19},13.0,p.muted);}
+    let p=ctx.palette;let x=r.x+16;let w=r.w-32-trailing;
+    if detail.is_empty() || r.h<46 {text(ctx,fonts,title,R {x,w,..r},15.5,p.text);}
+    else {
+        text(ctx,fonts,title,R {x,y:r.y+(r.h-41)/2,w,h:22},15.5,p.text);
+        text(ctx,fonts,detail,R {x,y:r.y+(r.h-41)/2+22,w,h:19},12.0,p.muted);
+    }
 }
 fn wps_exit_notice(ctx:&mut Ctx,fonts:&Fonts,r:R) {
     let p=ctx.palette;
-    ui::surface(ctx,r,8.0,c(p.warning_light),alpha(p.warning,65));
+    ui::surface(ctx,r,12.0,c(p.warning_light),alpha(p.warning,90));
     let compact=r.h<64;
     let top=if compact {(r.h-22)/2}else{10};
     icons::draw(ctx,Glyph::Exit,(r.x+14) as f32,(r.y+top+2) as f32,18.0,c(p.warning),c(p.warning));
@@ -244,35 +252,52 @@ fn draw_icon(ctx:&mut Ctx,icon:Option<&Pixmap>,x:i32,y:i32,size:f32) {
     if let Some(icon)=icon {ctx.pm.draw_pixmap(0,0,icon.as_ref(),&PixmapPaint::default(),ctx.tr.pre_translate(x as f32,y as f32).pre_scale(size/icon.width() as f32,size/icon.height() as f32),None);}
 }
 pub fn draw(app:&App,fonts:&Fonts,ctx:&mut Ctx,icon:Option<&Pixmap>) {layer(app,ctx,opacity(app),|ctx|draw_content(app,fonts,ctx,icon));}
+fn status_chip(ctx:&mut Ctx,fonts:&Fonts,r:R,label:&str,ink:u32,on:bool) {
+    let fill=alpha(ink,if on {30} else {18});
+    ctx.fill_round(r,r.h as f32/2.0,fill);
+    ctx.fill_circle((r.x+11) as f32,(r.y+r.h/2) as f32,3.0,c(if on {ink} else {ctx.palette.muted}));
+    text(ctx,fonts,label,R {x:r.x+19,w:r.w-24,..r},11.0,if on {ink} else {ctx.palette.muted});
+}
 fn draw_content(app:&App,fonts:&Fonts,ctx:&mut Ctx,icon:Option<&Pixmap>) {
     let p=rect(app);let palette=ctx.palette;let wide=has_sidebar(app);let body=content_rect(app);let l=layout(app);
-    ui::panel(ctx,p,14.0,1.0);
+    ui::panel(ctx,p,18.0,1.0);
     if wide {
-        ctx.fill_round(R {x:p.x+1,y:p.y+1,w:166,h:p.h-2},13.0,c(theme::mix(palette.paper,palette.surface,0.65)));
-        ctx.stroke_line(((p.x+168) as f32,(p.y+18) as f32),((p.x+168) as f32,(p.y+p.h-18) as f32),alpha(palette.border,150),1.0);
-        draw_icon(ctx,icon,p.x+20,p.y+24,28.0);
-        text(ctx,fonts,"Sidera",R {x:p.x+58,y:p.y+21,w:94,h:24},17.0,palette.text);
-        text(ctx,fonts,"偏好设置",R {x:p.x+58,y:p.y+45,w:94,h:18},11.0,palette.muted);
-        text(ctx,fonts,crate::app::VERSION,R {x:p.x+20,y:p.y+p.h-40,w:132,h:20},10.0,palette.muted);
-        text(ctx,fonts,app.settings_ui.tab.label(),R {x:body.x,y:p.y+25,w:body.w,h:30},26.0,palette.text);
-        text(ctx,fonts,app.settings_ui.tab.subtitle(),R {x:body.x,y:p.y+58,w:body.w,h:20},14.0,palette.muted);
-    } else {text(ctx,fonts,"设置",R {x:p.x+18,y:p.y+10,w:p.w-174,h:28},22.0,palette.text);}
+        ctx.fill_round(R {x:p.x+1,y:p.y+1,w:175,h:p.h-2},17.0,c(theme::mix(palette.paper,palette.surface,0.72)));
+        ctx.stroke_line(((p.x+177) as f32,(p.y+16) as f32),((p.x+177) as f32,(p.y+p.h-16) as f32),alpha(palette.border,130),1.0);
+        draw_icon(ctx,icon,p.x+20,p.y+22,26.0);
+        text(ctx,fonts,"Sidera",R {x:p.x+56,y:p.y+19,w:96,h:22},16.5,palette.text);
+        text(ctx,fonts,"CONTROL CENTER",R {x:p.x+56,y:p.y+41,w:106,h:14},8.5,palette.muted);
+        text(ctx,fonts,"导航 / NAV",R {x:p.x+20,y:p.y+70,w:120,h:16},9.5,palette.muted);
+        let code=format!("{:02} / {}",app.settings_ui.tab.index()+1,app.settings_ui.tab.code());
+        text(ctx,fonts,&code,R {x:body.x,y:p.y+11,w:body.w,h:14},9.5,palette.accent);
+        text(ctx,fonts,app.settings_ui.tab.label(),R {x:body.x,y:p.y+27,w:body.w,h:30},25.0,palette.text);
+        text(ctx,fonts,app.settings_ui.tab.subtitle(),R {x:body.x,y:p.y+61,w:body.w,h:18},12.0,palette.muted);
+        let ver=R {x:p.x+20,y:p.y+p.h-34,w:140,h:16};
+        ctx.fill_circle((ver.x+3) as f32,(ver.y+8) as f32,2.5,c(palette.accent_line));
+        text(ctx,fonts,&format!("v{}",crate::app::VERSION),R {x:ver.x+12,w:ver.w-12,..ver},10.0,palette.muted);
+    } else {
+        text(ctx,fonts,"设置",R {x:p.x+18,y:p.y+8,w:p.w-174,h:28},22.0,palette.text);
+        let code=format!("{:02} / {}",app.settings_ui.tab.index()+1,app.settings_ui.tab.code());
+        text(ctx,fonts,&code,R {x:p.x+18,y:p.y+33,w:p.w-36,h:12},8.5,palette.muted);
+    }
     let a=tab_rect(app,0);let b=tab_rect(app,1);let pos=app.settings_ui.nav_position();
     let active=R {x:a.x+((b.x-a.x) as f32*pos).round() as i32,y:a.y+((b.y-a.y) as f32*pos).round() as i32,..a};
-    ctx.fill_round(active,6.0,c(theme::mix(palette.paper,palette.accent_light,0.62)));
+    ctx.fill_round(active,10.0,c(palette.accent_light));
+    if wide {ctx.fill_round(R {x:active.x,y:active.y+8,w:3,h:(active.h-16).max(4)},1.5,c(palette.accent));}
     for tab in Tab::ALL {
-        let r=tab_rect(app,tab.index());
+        let r=tab_rect(app,tab.index());let selected=tab==app.settings_ui.tab;
         if wide {
+            let ink=if selected {palette.accent} else {palette.muted};
             let glyph=match tab {Tab::Appearance=>Glyph::Pen,Tab::General=>Glyph::Settings,Tab::Addins=>Glyph::Document,Tab::Experimental=>Glyph::Flask,Tab::Developer=>Glyph::Code,Tab::About=>Glyph::Info};
-            icons::draw(ctx,glyph,(r.x+12) as f32,(r.y+(r.h-16)/2) as f32,16.0,c(palette.muted),c(palette.muted));
-            text(ctx,fonts,tab.label(),R {x:r.x+40,w:r.w-48,..r},15.0,palette.text);
+            icons::draw(ctx,glyph,(r.x+16) as f32,(r.y+(r.h-16)/2) as f32,16.0,c(ink),c(ink));
+            text(ctx,fonts,tab.label(),R {x:r.x+42,w:r.w-50,..r},14.5,if selected {palette.accent} else {palette.text});
         } else {
             let label=match tab {
                 Tab::Experimental if r.w<78 => "实验",
                 Tab::Developer if r.w<78 => "开发者",
                 _ => tab.label(),
             };
-            ctx.text_center(fonts,r,label,14.0,c(palette.text));
+            ctx.text_center(fonts,r,label,13.5,c(if selected {palette.accent} else {palette.text}));
         }
     }
     let visible=(count(app)-l.page*l.rows).min(l.rows);
@@ -282,21 +307,21 @@ fn draw_content(app:&App,fonts:&Fonts,ctx:&mut Ctx,icon:Option<&Pixmap>) {
         let split=app.settings_ui.tab==Tab::Developer && l.page==0 && visible>2;
         if split {
             let h=2*l.stride;
-            ui::surface(ctx,R {h,..group},8.0,c(palette.paper),alpha(palette.border,180));
-            ui::surface(ctx,R {y:group.y+h+DEVELOPER_GAP,h:group.h-h,..group},8.0,c(palette.paper),alpha(palette.border,180));
+            ui::surface(ctx,R {h,..group},14.0,c(palette.surface),alpha(palette.border,190));
+            ui::surface(ctx,R {y:group.y+h+DEVELOPER_GAP,h:group.h-h,..group},14.0,c(palette.surface),alpha(palette.border,190));
         } else {
-            ui::surface(ctx,group,8.0,c(palette.paper),alpha(palette.border,180));
+            ui::surface(ctx,group,14.0,c(palette.surface),alpha(palette.border,190));
         }
         for index in l.page*l.rows..l.page*l.rows+visible {
             let Some(r)=row(app,index) else {continue};
-            if index>l.page*l.rows && !(split && index==2) {ctx.stroke_line(((r.x+14) as f32,r.y as f32),((r.x+r.w-14) as f32,r.y as f32),alpha(palette.border,105),1.0);}
+            if index>l.page*l.rows && !(split && index==2) {ctx.stroke_line(((r.x+16) as f32,r.y as f32),((r.x+r.w-16) as f32,r.y as f32),alpha(palette.border,120),1.0);}
             match (app.settings_ui.tab,index) {
-                (Tab::Appearance,0)=>{if r.w>=460 {card(ctx,fonts,r,"显示模式","浅色、深色或跟随系统",306);}else{text(ctx,fonts,"显示模式",R {x:r.x+12,y:r.y,w:r.w-24,h:23},13.0,palette.muted);}},
+                (Tab::Appearance,0)=>{if r.w>=460 {card(ctx,fonts,r,"显示模式","浅色、深色或跟随系统",306);}else{text(ctx,fonts,"显示模式",R {x:r.x+16,y:r.y,w:r.w-32,h:23},12.0,palette.muted);}},
                 (Tab::Appearance,1)=>{
                     card(ctx,fonts,r,"主题色","调色盘 · 保留你的自定义颜色",122);
                     let sw=R {x:r.x+r.w-116,y:r.y+(r.h-28)/2,w:102,h:28};
-                    ui::surface(ctx,sw,5.0,c(palette.surface),c(palette.border));
-                    ctx.fill_round(R {x:sw.x+7,y:sw.y+6,w:16,h:16},4.0,c(app.theme.accent.rgb()));
+                    ui::surface(ctx,sw,8.0,c(palette.paper),alpha(palette.border,210));
+                    ctx.fill_round(R {x:sw.x+8,y:sw.y+7,w:14,h:14},4.0,c(app.theme.accent.rgb()));
                     text(ctx,fonts,&format!("#{:06X}",app.theme.accent.rgb()),R {x:sw.x+29,w:sw.w-32,..sw},11.0,palette.text);
                 }
                 (Tab::Appearance,5)=>{
@@ -317,18 +342,22 @@ fn draw_content(app:&App,fonts:&Fonts,ctx:&mut Ctx,icon:Option<&Pixmap>) {
                 (Tab::General,5) if both_backends(app) => {
                     card(ctx,fonts,r,"渲染后端","显卡驱动同时支持 OpenGL 与 Vulkan",92);
                     let action=R {x:r.x+r.w-126,y:r.y+(r.h-32)/2,w:114,h:32};
-                    ui::surface(ctx,action,6.0,c(palette.surface),c(palette.control_border()));
+                    ui::surface(ctx,action,9.0,c(palette.paper),alpha(palette.control_border(),200));
                     let label=match app.render_backend {
                         crate::app::RenderBackend::Auto=>"自动（GL 优先）",
                         crate::app::RenderBackend::OpenGl=>"OpenGL",
                         crate::app::RenderBackend::Vulkan=>"Vulkan",
                     };
-                    ctx.text_center(fonts,action,label,13.0,c(palette.text));
+                    ctx.text_center(fonts,action,label,12.5,c(palette.text));
                 },
-                (Tab::Addins,0)=>{card(ctx,fonts,r,"WPS 联动","始终开启，打开 WPS 后自动连接",94);text(ctx,fonts,if app.wps_connected {"● 已连接"}else{"○ 等待连接"},R {x:r.x+r.w-98,w:84,..r},12.0,palette.muted);},
+                (Tab::Addins,0)=>{
+                    card(ctx,fonts,r,"WPS 联动","始终开启，打开 WPS 后自动连接",112);
+                    let chip=R {x:r.x+r.w-104,y:r.y+(r.h-24)/2,w:88,h:24};
+                    status_chip(ctx,fonts,chip,if app.wps_connected {"已连接"}else{"等待连接"},palette.success,app.wps_connected);
+                },
                 (Tab::Addins,1)=>card(ctx,fonts,r,"重新登记加载项  ›","修复当前用户的 WPS 加载项登记",0),
                 (Tab::Addins,2)=>card(ctx,fonts,r,"清除加载项登记  ›","停止放映联动，可重新登记恢复",0),
-                (Tab::About,0)=>{draw_icon(ctx,icon,r.x+14,r.y+(r.h-32)/2,32.0);card(ctx,fonts,R {x:r.x+44,w:r.w-44,..r},"Sidera · 星罗",crate::app::VERSION,0);},
+                (Tab::About,0)=>{draw_icon(ctx,icon,r.x+16,r.y+(r.h-32)/2,32.0);card(ctx,fonts,R {x:r.x+46,w:r.w-46,..r},"Sidera · 星罗",crate::app::VERSION,0);},
                 (Tab::About,1)=>contributors(ctx,fonts,r),
                 (Tab::About,2)=>card(ctx,fonts,r,"GNU GPL v3  ↗","Copyright © 2026 Carl_Jin · 本软件不提供担保",0),
                 (Tab::About,3)=>card(ctx,fonts,r,"GitHub 仓库  ↗",state::repository_slug(),0),
@@ -349,13 +378,15 @@ fn draw_content(app:&App,fonts:&Fonts,ctx:&mut Ctx,icon:Option<&Pixmap>) {
                 _=>format!("{}–{} {}",spec.min,spec.max,spec.unit),
             };
             let r=s.row;
-            if compact {text(ctx,fonts,s.label,R {x:r.x+12,y:r.y,w:r.w-24,h:22},15.0,palette.text);}else{card(ctx,fonts,r,s.label,&detail,286);}
-            ctx.fill_round(s.track,1.5,c(palette.border));let x=s.track.x+(s.track.w as f32*s.t()).round() as i32;
-            ctx.fill_round(R {w:(x-s.track.x).max(1),..s.track},1.5,c(palette.accent));
+            if compact {text(ctx,fonts,s.label,R {x:r.x+16,y:r.y,w:r.w-32,h:22},14.0,palette.text);}else{card(ctx,fonts,r,s.label,&detail,286);}
             let cy=(s.track.y+1) as f32;
-            if app.press.is_some_and(|p|p.active&&p.control==ui::Control::Slider(s.id)){ctx.fill_circle(x as f32,cy,12.0,alpha(palette.accent,24));}
-            ctx.fill_circle(x as f32,cy,6.0,c(palette.paper));ctx.stroke_round(R {x:x-6,y:cy as i32-6,w:12,h:12},6.0,c(palette.accent),1.5);
-            value_input::draw_value(app,fonts,ctx,Target::Setting(s.id),s.badge,15.0,"",spec.unit);
+            ctx.fill_round(R {x:s.track.x,y:(cy-2.0).round() as i32,w:s.track.w,h:4},2.0,c(theme::mix(palette.border,palette.surface,0.25)));
+            let x=s.track.x+(s.track.w as f32*s.t()).round() as i32;
+            ctx.fill_round(R {x:s.track.x,y:(cy-2.0).round() as i32,w:(x-s.track.x).max(2),h:4},2.0,c(palette.accent));
+            if app.press.is_some_and(|p|p.active&&p.control==ui::Control::Slider(s.id)){ctx.fill_circle(x as f32,cy,13.0,alpha(palette.accent,30));}
+            ctx.fill_circle(x as f32,cy,6.5,c(palette.accent));
+            ctx.fill_circle(x as f32,cy,2.2,c(palette.paper));
+            value_input::draw_value(app,fonts,ctx,Target::Setting(s.id),s.badge,14.0,"",spec.unit);
         }
         for (hit,r) in controls(app) {match hit {
             SetHit::ProcessBlock=>card(ctx,fonts,r,"进程屏蔽  ›","选择需要暂停的进程",0),
@@ -371,8 +402,9 @@ fn draw_content(app:&App,fonts:&Fonts,ctx:&mut Ctx,icon:Option<&Pixmap>) {
             }
             SetHit::Theme(preference)=>{
                 let selected=preference==app.theme.preference;let r=R {y:r.y+5,h:r.h-10,..r};
-                ui::surface(ctx,r,5.0,c(if selected {palette.accent_light}else{palette.surface}),c(if selected {palette.accent_line}else{palette.border}));
-                ctx.text_center(fonts,r,preference.label(),14.0,c(palette.text));
+                if selected {ui::surface(ctx,r,8.0,c(palette.accent_light),c(palette.accent_line));}
+                else {ui::surface(ctx,r,8.0,c(palette.paper),alpha(palette.border,150));}
+                ctx.text_center(fonts,r,preference.label(),13.5,c(if selected {palette.accent} else {palette.text}));
             }
             SetHit::ResetSlider(_)=>{icons::draw(ctx,Glyph::Reset,(r.x+(r.w-16)/2) as f32,(r.y+(r.h-16)/2) as f32,16.0,c(palette.muted),c(palette.muted));}
             SetHit::Logs=>card(ctx,fonts,r,"运行日志  ›","查看与清理记录",0),
@@ -384,10 +416,10 @@ fn draw_content(app:&App,fonts:&Fonts,ctx:&mut Ctx,icon:Option<&Pixmap>) {
     for (hit,r) in controls(app) {match hit {
         SetHit::Quit=>{
             if wide {ctx.stroke_line(((r.x+4) as f32,(r.y-12) as f32),((r.x+r.w-4) as f32,(r.y-12) as f32),alpha(palette.border,150),1.0);}
-            let visual=R {y:r.y+(r.h-32)/2,h:32,..r};
-            ui::surface(ctx,visual,6.0,c(palette.danger_light),alpha(palette.danger,90));
-            icons::draw(ctx,Glyph::Exit,(r.x+10) as f32,(r.y+(r.h-18)/2) as f32,18.0,c(palette.danger),c(palette.danger));
-            text(ctx,fonts,"退出 Sidera",R {x:r.x+36,w:r.w-42,..r},15.0,palette.danger);
+            let visual=R {y:r.y+(r.h-34)/2,h:34,..r};
+            ui::surface(ctx,visual,9.0,alpha(palette.danger,if app.theme.dark() {28} else {20}),alpha(palette.danger,90));
+            icons::draw(ctx,Glyph::Exit,(r.x+11) as f32,(r.y+(r.h-18)/2) as f32,18.0,c(palette.danger),c(palette.danger));
+            text(ctx,fonts,"退出 Sidera",R {x:r.x+37,w:r.w-42,..r},14.0,palette.danger);
         }
         SetHit::Done=>button(ctx,fonts,r,"完成",true),
         SetHit::SettingsPage(delta)=>{ctx.text_center(fonts,r,if delta<0 {"‹"}else{"›"},20.0,c(if ui::control_enabled(app,ui::Control::Setting(hit)){palette.text}else{palette.disabled_ink}));}
@@ -396,11 +428,11 @@ fn draw_content(app:&App,fonts:&Fonts,ctx:&mut Ctx,icon:Option<&Pixmap>) {
     let editing=app.settings_ui.editor.as_ref().filter(|e|matches!(e.target,Target::Setting(_)));
     let caption=if let Some(editor)=editing {value_input::message(app,editor.target).unwrap_or_default()}
         else if app.settings_ui.toast_until>now_ms(){app.settings_ui.toast.clone()}
-        else if l.pages>1{format!("{} / {}",l.page+1,l.pages)}
+        else if l.pages>1{format!("{:02} / {:02}",l.page+1,l.pages)}
         else if app.settings_ui.tab==Tab::Addins {"登记变更后需重新打开 WPS".into()}
         else{"更改即时生效 · 点击数值可输入".into()};
     let dx=if l.pages>1{90}else{0};
-    text(ctx,fonts,&caption,R {x:body.x+dx,y:p.y+p.h-50,w:(body.w-96-dx).max(1),h:36},12.0,
+    text(ctx,fonts,&caption,R {x:body.x+dx,y:p.y+p.h-50,w:(body.w-96-dx).max(1),h:36},11.5,
         if editing.is_some_and(|e|!e.error.is_empty()){palette.danger}else{palette.muted});
 }
 
@@ -424,7 +456,7 @@ pub fn picker_rect(app: &App) -> R {
     let w = 440.min((width - 24).max(1)); let h = 448.min((height - 24).max(1));
     R { x: (width - w) / 2, y: (height - h) / 2, w, h }
 }
-pub const PRESETS: [Accent; 8] = [Accent::Teal, Accent::Blue, Accent::Green, Accent::Amber, Accent::Violet, Accent::Rose, Accent::Custom(0x40444F), Accent::Custom(0xEE7942)];
+pub const PRESETS: [Accent; 8] = [Accent::Ice, Accent::Blue, Accent::Violet, Accent::Teal, Accent::Green, Accent::Rose, Accent::Custom(0x40444F), Accent::Custom(0x9FB3C8)];
 pub fn picker_controls(app:&App)->Vec<(PickerHit,R)> {
     let p=picker_rect(app);let compact=p.h<360;
     let field=R {x:p.x+20,y:p.y+if compact {50}else{54},w:p.w-40,h:(p.h-if compact {210}else{276}).max(24)};
@@ -461,7 +493,7 @@ pub fn draw_overlay(app: &App, fonts: &Fonts, ctx: &mut Ctx) {
         let (width, height) = available_size(app);
         ctx.fill_round(R { x: 0, y: 0, w: width, h: height }, 0.0, alpha(0, if app.theme.dark() { 140 } else { 80 }));
         if let Some(dialog) = app.settings_ui.dialog {
-            let p = dialog_rect(app); ui::panel(ctx, p, 12.0, 1.0);
+            let p = dialog_rect(app); ui::panel(ctx, p, 16.0, 1.0);
             let body_bottom = if dialog.requires_wps_exit() {
                 let ink=if dialog.destructive() {palette.danger}else{palette.warning};
                 let fill=if dialog.destructive() {palette.danger_light}else{palette.warning_light};
@@ -504,12 +536,12 @@ pub fn draw_overlay(app: &App, fonts: &Fonts, ctx: &mut Ctx) {
                 } else { button(ctx, fonts, r, if hit == DialogHit::Cancel { "取消" } else { dialog.action() }, hit == DialogHit::Continue); }
             }
         } else if let Some(draft) = &app.settings_ui.picker {
-            let p = picker_rect(app); ui::panel(ctx, p, 12.0, 1.0);
+            let p = picker_rect(app); ui::panel(ctx, p, 16.0, 1.0);
             if let Some(editor)=app.settings_ui.editor.as_ref() {
                 text(ctx,fonts,&value_input::message(app,editor.target).unwrap_or_default(),
                     R {x:p.x+22,y:p.y+8,w:p.w-44,h:40},12.0,if editor.error.is_empty(){palette.muted}else{palette.danger});
             } else {
-                text(ctx, fonts, "主题色", R { x: p.x + 22, y: p.y + 8, w: p.w - 160, h: 40 }, 18.0, palette.text);
+                text(ctx, fonts, "主题色 / ACCENT", R { x: p.x + 22, y: p.y + 8, w: p.w - 160, h: 40 }, 17.0, palette.text);
                 text(ctx, fonts, &format!("#{:06X}", draft.rgb()), R { x: p.x + p.w - 130, y: p.y + 8, w: 112, h: 40 }, 13.0, palette.text);
             }
             for (hit, r) in picker_controls(app) {
@@ -622,7 +654,7 @@ fn draw_inspector_pager(app:&App,fonts:&Fonts,ctx:&mut Ctx,page:usize,pages:usiz
 pub fn draw_inspector(app: &App, fonts: &Fonts, ctx: &mut Ctx) {
     let p = ui::diag_rect(app); let palette = ctx.palette;
     layer(app,ctx, state::ease(app.settings_ui.overlay_at,160), |ctx| {
-        ui::panel(ctx,p,12.0,1.0);
+        ui::panel(ctx,p,16.0,1.0);
         text(ctx,fonts,app.settings_ui.inspector.title(),R { x:p.x+22,y:p.y+14,w:p.w-136,h:36 },19.0,palette.text);
         let lines=inspector_lines(app,fonts); let size=inspector_page_size(app); let pages=lines.len().div_ceil(size).max(1);
         let page=app.settings_ui.inspector_page.min(pages-1);
@@ -742,7 +774,7 @@ fn draw_process_pager(app:&App,fonts:&Fonts,ctx:&mut Ctx,start:usize,total:usize
 pub fn draw_process(app: &App, fonts: &Fonts, ctx: &mut Ctx) {
     use ui::ProcessHit as H;
     layer(app,ctx,state::ease(app.settings_ui.overlay_at,160),|ctx| {
-        let p=process_rect(app); let palette=ctx.palette; ui::panel(ctx,p,12.0,1.0);
+        let p=process_rect(app); let palette=ctx.palette; ui::panel(ctx,p,16.0,1.0);
         text(ctx,fonts,"进程屏蔽",R {x:p.x+20,y:p.y+10,w:p.w-174,h:34},20.0,palette.text);
         text(ctx,fonts,"启用后暂停匹配进程，关闭屏蔽会恢复",R {x:p.x+20,y:p.y+44,w:p.w-40,h:20},12.0,palette.muted);
         let rows=ui::process_rows(app);let list=process_list_rect(app);let visible=process_visible_rows(app);
@@ -896,3 +928,4 @@ mod tests {
         }
     }
 }
+
