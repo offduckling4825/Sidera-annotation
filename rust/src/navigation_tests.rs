@@ -7,6 +7,7 @@ struct TestBackend {
     direct_keys: bool,
     foreground: Cell<Option<bool>>,
     fullscreen: Cell<bool>,
+    gpu: Cell<bool>,
     input: RefCell<Vec<IRect>>,
 }
 impl Backend for TestBackend {
@@ -21,6 +22,7 @@ impl Backend for TestBackend {
     fn is_presentation_fullscreen(&self) -> bool { self.fullscreen.get() }
     fn presentation_foreground(&self) -> Option<bool> { self.foreground.get() }
     fn has_compositor(&self) -> bool { true }
+    fn gpu_active(&self) -> bool { self.gpu.get() }
 }
 
 pub(crate) fn fixture(direct_keys: bool) -> (Rt, App, Rc<Cell<usize>>) {
@@ -32,7 +34,7 @@ fn fixture_with_foreground(direct_keys: bool, foreground: Option<bool>) -> (Rt, 
     let rt = Rt {
         backend: Box::new(TestBackend {
             keys: keys.clone(), direct_keys, foreground: Cell::new(foreground),
-            fullscreen: Cell::new(false), input: RefCell::new(Vec::new()),
+            fullscreen: Cell::new(false), gpu: Cell::new(false), input: RefCell::new(Vec::new()),
         }),
         fonts: Fonts::load(), icon: None, icon_big: None,
         batching: Cell::new(true), dirty: RefCell::new(Vec::new()),
@@ -909,6 +911,44 @@ fn coordinate_edit_sliders_and_done_drive_the_guide() {
     on_release(&rt, &mut app, &mut ip, None, done.x + 5, done.y + 5, 1);
     assert!(!app.coord.unwrap().editing);
     assert_eq!(app.mode, 1, "完成 returns to the pen");
+}
+
+#[test]
+fn throttled_gpu_guide_drag_invalidates_the_last_presented_overlay() {
+    let (rt, mut app, _) = fixture(false);
+    rt.backend.as_any().downcast_ref::<TestBackend>().unwrap().gpu.set(true);
+    app.configure_geometry(640, 360, 1.0);
+    app.toggle_whiteboard();
+    app.coord = Some(crate::app::CoordGuide::new(640, 360,
+        crate::app::ConicKind::Ellipse, crate::app::ConicDirection::Horizontal));
+    let mut ip = Ip::default();
+    let origin = (app.coord.unwrap().origin_x as i32, app.coord.unwrap().origin_y as i32);
+    on_press(&rt, &mut app, &mut ip, None, origin.0, origin.1, 1);
+    assert!(!ip.wb_overlay.is_empty(), "pressing a handle records what is currently on screen");
+
+    // First sample presents the moved handle and stores its overlay rectangles.
+    ip.wb_redraw_at = crate::app::now_ms() - 100;
+    on_motion(&rt, &mut app, &mut ip, origin.0 + 60, origin.1 + 30);
+    let presented = ip.wb_overlay.clone();
+    let presented_origin = (app.coord.unwrap().origin_x, app.coord.unwrap().origin_y);
+    assert_eq!(presented, ui::coord_overlay_rects(&app, false));
+
+    // A sample inside the throttle window changes the guide state but is not
+    // presented. The old overlay snapshot must stay at the last presented spot.
+    ip.wb_redraw_at = crate::app::now_ms();
+    on_motion(&rt, &mut app, &mut ip, origin.0 + 140, origin.1 + 80);
+    assert_ne!(ui::coord_overlay_rects(&app, false), presented, "skipped sample moves the guide");
+    assert_eq!(ip.wb_overlay, presented, "invalidation must keep the last presented overlay");
+    assert!(presented.iter().any(|r| r.contains(presented_origin.0 as i32, presented_origin.1 as i32)),
+        "the last presented handle must remain available for invalidation");
+
+    // The next due sample presents again and advances the saved snapshot.
+    ip.wb_redraw_at = crate::app::now_ms() - 100;
+    on_motion(&rt, &mut app, &mut ip, origin.0 + 200, origin.1 + 120);
+    assert_eq!(ip.wb_overlay, ui::coord_overlay_rects(&app, false));
+    assert_ne!(ip.wb_overlay, presented);
+    on_release(&rt, &mut app, &mut ip, None, origin.0 + 200, origin.1 + 120, 1);
+    assert!(ip.wb_overlay.is_empty(), "a full redraw clears partial overlay tracking");
 }
 
 #[test]
