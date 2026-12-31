@@ -17,7 +17,7 @@ Windows 版面向 Windows 10 / 11 x64，使用 Win32 覆盖层，与 Linux 版�
 Get-FileHash -Algorithm SHA256 -LiteralPath .\sidera-windows-x64.zip
 ```
 
-预期 SHA-256 为 `e5d36ebd1ed5127fa34a330a724cb230b2181ca49abae0654895c7de10ef8d54`。如不匹配，先核对下载来源和标签。
+预期 SHA-256 为 `208d5d4c1dc32baa45966577464f11f1a3280dbdb39c53aff3b1a26987968915`。如不匹配，先核对下载来源和标签。
 
 </details>
 

@@ -51,8 +51,8 @@ sha256sum "$pkg"
 <summary>核对 DEB 的 SHA-256 和依赖</summary>
 
 ```text
-6ab0312f0b0cca246a009ae083f9b9b30f81339dd7e3c850eb15c8a887f2db33  sidera_3.4-alpha_amd64.deb
-19f87c7d7739f7e84abf597f715474eb0a89e76e9f4bbfb2b78fe73611369e33  sidera_3.4-alpha_arm64.deb
+51cba6e474461a081e484cb21c3acc33151693b4c29b2585210058419f288e50  sidera_3.4-alpha_amd64.deb
+7e99d863202fa6135d09f5706f1c5395a2356fe2793986808e03dd403cbacc9e  sidera_3.4-alpha_arm64.deb
 ```
 
 这两个 DEB 都依赖 `libc6 (>= 2.30)` 和 `libgcc-s1`。推荐安装 `fonts-noto-cjk`、`python3`、`libvulkan1`、`libegl1` 和 `libgles2`。如果系统禁用了推荐依赖，登记 WPS 加载项或安装 GNOME 扩展前请先确认能运行 `python3`。其他版本可用 `dpkg-deb -f "$pkg" Architecture Depends Recommends` 查看。
