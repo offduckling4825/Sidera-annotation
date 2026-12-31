@@ -191,6 +191,10 @@ pub struct Ip {
     /// Last full redraw caused by a whiteboard slider drag (60 fps cap).
     pub wb_redraw_at: i64,
     pub wb_handle: Option<WbHandle>,
+    /// CPU overlay regions presented by the last partial GPU redraw. The guide
+    /// state advances on every pointer sample, so this must be the actual last
+    /// presented snapshot rather than recomputed from the current state.
+    pub wb_overlay: Vec<R>,
     pub wb_last: (i32, i32),
     pub wb_lasso: bool,
     pub wb_sel_start: Option<(f32, f32)>,
@@ -237,6 +241,7 @@ impl Default for Ip {
             wb_before: None,
             wb_redraw_at: 0,
             wb_handle: None,
+            wb_overlay: Vec::new(),
             wb_last: (0, 0),
             wb_lasso: false,
             wb_sel_start: None,
@@ -1920,6 +1925,7 @@ fn handle_whiteboard_press(rt: &Rt, app: &mut App, ip: &mut Ip, x: i32, y: i32, 
             ip.wb_slider = Some(slider);
             adjust_guide_slider(app,slider,x);
             rt.redraw_full(app);
+            ip.wb_overlay = if rt.backend.gpu_active() { ui::coord_overlay_rects(app, true) } else { Vec::new() };
         }
         return true;
     }
@@ -1947,6 +1953,7 @@ fn handle_whiteboard_press(rt: &Rt, app: &mut App, ip: &mut Ip, x: i32, y: i32, 
                     WbHandle::Rotate
                 }
             });
+            ip.wb_overlay = if rt.backend.gpu_active() { ui::coord_overlay_rects(app, false) } else { Vec::new() };
             return true;
         }
     }
@@ -2435,8 +2442,12 @@ fn update_pen_preview(rt: &Rt, app: &mut App, at: Option<(i32, i32)>, released: 
 /// board shader already redraws the grid and curve; keeping each handle,
 /// focus and the parameter bar as separate dirty rectangles avoids merging
 /// distant corners of a 4K screen into one nearly full-screen upload.
-fn redraw_coord_overlays(rt: &Rt, app: &App, old: Vec<R>, controls: bool) {
-    let current = ui::coord_overlay_rects(app, controls);
+///
+/// `old` must come from the last presented frame. Motion samples that were
+/// throttled away have already changed the live guide geometry, so deriving
+/// the old rectangles from `app` would miss the overlays still on screen and
+/// leave visible trails while dragging or rotating on Wayland's GPU path.
+fn redraw_coord_overlays(rt: &Rt, app: &App, old: Vec<R>, current: Vec<R>) {
     for r in old.into_iter().chain(current) {
         if r.w > 0 && r.h > 0 {
             rt.redraw(app, r.with_paint_margin());
@@ -2450,6 +2461,7 @@ pub fn on_motion(rt: &Rt, app: &mut App, ip: &mut Ip, x: i32, y: i32) {
         ip.wb_before = None;
         ip.wb_slider = None;
         ip.wb_handle = None;
+        ip.wb_overlay.clear();
     }
     if app.whiteboard {
         let gpu_board = app.whiteboard && rt.backend.gpu_active();
@@ -2457,14 +2469,18 @@ pub fn on_motion(rt: &Rt, app: &mut App, ip: &mut Ip, x: i32, y: i32) {
             let now = now_ms();
             let interval = if gpu_board { 16 } else { 20 };
             let due = now - ip.wb_redraw_at >= interval;
-            let old_overlay = if gpu_board && due { ui::coord_overlay_rects(app, true) } else { Vec::new() };
+            let old_overlay = if gpu_board && due {
+                std::mem::take(&mut ip.wb_overlay)
+            } else { Vec::new() };
             adjust_guide_slider(app, slider, x);
             // Editing still redraws a full frame on CPU; with the GPU shader
             // redrawing the board itself, only the CPU overlay/handles change.
             if due {
                 ip.wb_redraw_at = now;
                 if gpu_board {
-                    redraw_coord_overlays(rt, app, old_overlay, true);
+                    let current = ui::coord_overlay_rects(app, true);
+                    redraw_coord_overlays(rt, app, old_overlay, current.clone());
+                    ip.wb_overlay = current;
                 } else {
                     rt.redraw_full(app);
                 }
@@ -2475,7 +2491,9 @@ pub fn on_motion(rt: &Rt, app: &mut App, ip: &mut Ip, x: i32, y: i32) {
             let now = now_ms();
             let interval = if gpu_board { 16 } else { 20 };
             let due = now - ip.wb_redraw_at >= interval;
-            let old_overlay = if gpu_board && due { ui::coord_overlay_rects(app, false) } else { Vec::new() };
+            let old_overlay = if gpu_board && due {
+                std::mem::take(&mut ip.wb_overlay)
+            } else { Vec::new() };
             if let Some(coord) = app.coord.as_mut() {
                 match handle {
                     WbHandle::Move => {
@@ -2492,7 +2510,9 @@ pub fn on_motion(rt: &Rt, app: &mut App, ip: &mut Ip, x: i32, y: i32) {
             if due {
                 ip.wb_redraw_at = now;
                 if gpu_board {
-                    redraw_coord_overlays(rt, app, old_overlay, false);
+                    let current = ui::coord_overlay_rects(app, false);
+                    redraw_coord_overlays(rt, app, old_overlay, current.clone());
+                    ip.wb_overlay = current;
                 } else {
                     rt.redraw_full(app);
                 }
@@ -2786,6 +2806,7 @@ pub fn on_release(rt: &Rt, app: &mut App, ip: &mut Ip, wps: Option<&WpsBridge>, 
             ip.wb_before = None;
             ip.wb_slider = None;
             ip.wb_handle = None;
+            ip.wb_overlay.clear();
             apply_input_shape(rt, app);
             rt.redraw_full(app);
             return;
