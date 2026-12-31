@@ -1,5 +1,5 @@
 Name:           sidera
-Version:        3.4
+Version:        3.4.0
 # RPM 的 Version/Release 字段用 '-' 分隔，故用 '.' 表示版本里的 '-'。
 Release:        alpha
 Summary:        Linux 屏幕批注与教学演示工具（Rust，X11/Wayland，WPS 联动）
@@ -80,7 +80,7 @@ udevadm control --reload-rules 2>/dev/null || :
 
 %changelog
 * Tue Dec 29 2026 Carl_Jin <user@localhost> - 3.4-1
-- 3.4-alpha：新增星空与画笔笔触启动动画；截图按课堂场景归档并保留放映文件名与页码；邻页预览范围调整为每侧 1–10 页，统一项目仓库链接。
+- 3.4.0-alpha：新增星空与画笔笔触启动动画；截图按课堂场景归档并保留放映文件名与页码；邻页预览范围调整为每侧 1–10 页，统一项目仓库链接。
 
 * Fri Dec 25 2026 Carl_Jin <user@localhost> - 3.3-6
 - 3.3-Electro-stable.2：默认启用 GPU 渲染并在设置显示显卡信息，优化白板图形拖动；修复多 WPS 窗口翻页/预览卡顿与页数闪烁；合入课堂工具栏、桌面快捷方式等改进。

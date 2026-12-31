@@ -1,4 +1,4 @@
-Sidera · Windows 版（3.4-alpha）
+Sidera · Windows 版（3.4.0-alpha）
 
 运行：双击 sidera.exe
 要求：Windows 10 x64 或更高（仅验证单显示器场景）

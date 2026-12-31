@@ -4,7 +4,7 @@
 
 本指南介绍 Sidera `main` 分支的 Rust 实现。先在「设置 → 关于」核对版本。下载的安装包、正在阅读的分支和教室里实际运行的版本可能不同。
 
-[3.4-alpha 的发行记录](releases/README.md#34-alpha)列出安装包、标签与校验值。核对启动动画、截图归档或课堂工具栏时，请看[3.4-alpha 更新记录](../CHANGELOG.md#alpha34)。
+[3.4.0-alpha 的发行记录](releases/README.md#340-alpha)列出安装包、标签与校验值。核对启动动画、截图归档或课堂工具栏时，请看[3.4.0-alpha 更新记录](../CHANGELOG.md#alpha34)。
 
 ## 上课与部署
 

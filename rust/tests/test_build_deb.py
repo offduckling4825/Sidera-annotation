@@ -15,7 +15,7 @@ import unittest
 
 
 REPO = Path(__file__).resolve().parents[2]
-VERSION = "3.4-alpha"
+VERSION = "3.4.0-alpha"
 
 
 def elf_fixture(machine, elf_class=2, byte_order=1, kind=2):

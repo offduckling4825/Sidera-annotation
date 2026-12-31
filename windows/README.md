@@ -6,18 +6,18 @@ Windows 版面向 Windows 10 / 11 x64，使用 Win32 覆盖层，与 Linux 版�
 
 ## 当前状态
 
-下载时请同时记录标签和 ZIP 的校验值。3.4-alpha 已包含 GPU 首帧提交崩溃、透明区域拦截点击的修复。复现时请注明使用发布包还是自行编译的程序。
+下载时请同时记录标签和 ZIP 的校验值。3.4.0-alpha 已包含 GPU 首帧提交崩溃、透明区域拦截点击的修复。复现时请注明使用发布包还是自行编译的程序。
 
 <details>
-<summary>在 PowerShell 中核对 3.4-alpha 安装包</summary>
+<summary>在 PowerShell 中核对 3.4.0-alpha 安装包</summary>
 
-在 ZIP 所在目录运行以下命令。此处的校验值只适用于 [v3.4-alpha](https://github.com/offduckling4825/Sidera-annotation/releases/tag/v3.4-alpha) 的 Windows x64 附件。其他版本可能使用相同文件名。
+在 ZIP 所在目录运行以下命令。此处的校验值只适用于 [v3.4.0-alpha](https://github.com/offduckling4825/Sidera-annotation/releases/tag/v3.4.0-alpha) 的 Windows x64 附件。其他版本可能使用相同文件名。
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath .\sidera-windows-x64.zip
 ```
 
-预期 SHA-256 为 `208d5d4c1dc32baa45966577464f11f1a3280dbdb39c53aff3b1a26987968915`。如不匹配，先核对下载来源和标签。
+预期 SHA-256 为 `6fd72f3e579cb9f1387198c6e2c47857338a5941e0e4978b0e59e86a23a285cf`。如不匹配，先核对下载来源和标签。
 
 </details>
 
