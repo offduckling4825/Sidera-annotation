@@ -69,7 +69,7 @@ pub(super) fn draw_settings(app: &App, ctx: &mut Ctx) {
 }
 
 pub(super) fn draw_toolbar(app: &App, ctx: &mut Ctx, right: bool, progress: f32) {
-    if !app.toolbar_ripple.active() || (app.avoid_active && !app.settings_open) { return; }
+    if !app.toolbar_ripple.active() { return; }
     // Follow the visible housing, including a moving or fully tucked handle.
     let mut r = if progress < 0.5 {
         super::expanded_sidebar_rect(app, right)

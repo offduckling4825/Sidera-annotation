@@ -522,16 +522,12 @@ fn rect_of(app: &App, r: R, pad: i32) -> Option<IRect> {
 }
 
 fn whiteboard_input(app: &App) -> bool {
-    app.whiteboard && !app.avoid_active && !app.launch.active() && app.settings_ui.window_size().is_none()
+    app.whiteboard && !app.launch.active() && app.settings_ui.window_size().is_none()
 }
 
 pub fn apply_input_shape(rt: &Rt, app: &App) {
     rt.backend.set_whiteboard_input(whiteboard_input(app));
     if app.settings_ui.window_size().is_some() {
-        rt.set_input_region(&[], false);
-        return;
-    }
-    if app.avoid_active {
         rt.set_input_region(&[], false);
         return;
     }
@@ -821,7 +817,7 @@ pub fn collapse_sidebars(rt: &Rt, app: &mut App) {
 }
 
 pub fn expand_sidebars(rt: &Rt, app: &mut App) {
-    if app.avoid_active || !app.collapsed {
+    if !app.collapsed {
         return;
     }
     app.set_sidebar_collapsed(false);
@@ -839,7 +835,6 @@ pub fn expand_sidebars(rt: &Rt, app: &mut App) {
 fn tick_sidebar_countdown(rt: &Rt, app: &mut App, now: Instant) {
     let Some(remaining) = app.sidebar_countdown_at(now) else { return };
     let changed = std::mem::replace(&mut app.sidebar_countdown, remaining) != remaining;
-    if app.avoid_active { return; }
     if remaining == 0 {
         expand_sidebars(rt, app);
     } else if changed && !ui::sidebar_animating(app) && !app.launch.active()
@@ -849,7 +844,7 @@ fn tick_sidebar_countdown(rt: &Rt, app: &mut App, now: Instant) {
 }
 
 pub fn toggle_collapse(rt: &Rt, app: &mut App) {
-    if app.avoid_active || app.whiteboard { return; }
+    if app.whiteboard { return; }
     if app.collapsed {
         expand_sidebars(rt, app);
     } else {
@@ -2411,7 +2406,7 @@ pub fn handle_btn(rt: &Rt, app: &mut App, wps: Option<&WpsBridge>, k: Btn, right
 }
 
 fn redraw_tool_tracks(rt: &Rt, app: &App) {
-    if app.collapsed || app.avoid_active { return; }
+    if app.collapsed { return; }
     for right in [false, true] {
         rt.redraw(app, ui::tool_track_rect(app, right).with_paint_margin());
     }
@@ -2604,7 +2599,7 @@ pub fn on_motion(rt: &Rt, app: &mut App, ip: &mut Ip, x: i32, y: i32) {
                 _ => None,
             };
             let still_visible = !app.collapsed && app.sb_height() > app.screen_h
-                && !app.avoid_active && !app.settings_open && !app.settings_ui.modal()
+                && !app.settings_open && !app.settings_ui.modal()
                 && !app.process_block_open && !app.show_diag && !app.confirm_quit && !app.show_input_group_prompt;
             if let Some(right) = side.filter(|_| still_visible) {
                 ip.pending_ui = None;
@@ -3564,8 +3559,8 @@ pub fn tick_shared(rt: &Rt, app: &mut App, ip: &mut Ip,
         }
     }
 
-    // Seewo Whiteboard 5 / Sapientia: collapse the sidebar and keep it closed
-    // while either whiteboard window is visible; restoring is deliberate and immediate.
+    // Seewo Whiteboard 5 / Sapientia: auto-collapse the sidebar when either
+    // whiteboard window appears. The user may still expand it manually.
     if t.last_avoid.elapsed() >= Duration::from_millis(500) {
         t.last_avoid = Instant::now();
         let avoid = rt.backend.avoid_window_active();
@@ -3680,7 +3675,7 @@ pub fn tick_shared(rt: &Rt, app: &mut App, ip: &mut Ip,
     let actions_changed = app.advance_restore_at(presentation_frame) || t.undo_available != undo_available;
     t.undo_available = undo_available;
     if actions_changed && app.drawing_tools.expanded()
-        && !app.collapsed && !app.avoid_active && !ui::sidebar_animating(app) {
+        && !app.collapsed && !ui::sidebar_animating(app) {
         for right in [false, true] {
             rt.redraw(app, ui::drawing_actions_rect(app, right).with_paint_margin());
         }

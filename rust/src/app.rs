@@ -649,7 +649,7 @@ impl App {
         self.settings_open && self.settings_ui.tab == crate::settings_state::Tab::Appearance
     }
     pub(crate) fn toolbar_can_fade(&self) -> bool {
-        self.fade_toolbar_during_show && !self.whiteboard && !self.launch.active() && !self.avoid_active
+        self.fade_toolbar_during_show && !self.whiteboard && !self.launch.active()
             && !self.settings_open && !self.process_block_open && !self.confirm_quit
             && !self.show_diag && !self.show_input_group_prompt && !self.pen_popup_visible
             && !self.eraser_popup_visible && self.page_picker.is_none()
@@ -996,7 +996,7 @@ impl App {
     pub(crate) fn advance_restore_at(&mut self, now: std::time::Instant) -> bool {
         // During drawer expansion the available height already animates the key.
         let animate = self.drawing_tools.expanded() && !self.drawing_tools.animating()
-            && !self.collapsed && !self.avoid_active;
+            && !self.collapsed;
         self.restore_transition.advance_at(self.can_restore_cleared(), self.merged_restore(), animate, now)
     }
 

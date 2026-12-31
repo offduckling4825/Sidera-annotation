@@ -9,7 +9,7 @@ const DISPLAY_HEIGHT: i32 = 62;
 
 fn visible(app: &App) -> bool {
     app.classroom_timer_enabled
-        && !app.avoid_active && !app.launch.active() && !app.settings_open
+        && !app.launch.active() && !app.settings_open
         && !app.process_block_open && !app.confirm_quit && !app.show_diag
         && !app.settings_ui.modal() && !app.show_input_group_prompt
         && app.settings_ui.window_size().is_none()

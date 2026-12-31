@@ -3080,15 +3080,18 @@ fn settings_default_to_the_sharp_overlay_path_on_every_backend() {
 }
 
 #[test]
-fn seewo_avoidance_blocks_expanding_and_restores_it() {
+fn seewo_avoidance_only_collapses_and_allows_manual_open() {
     let (rt, mut app, _) = ui_fixture();
     app.collapsed = true;
     app.avoid_active = true;
+    // Detection auto-collapses, but the user can still open and use the rails.
     expand_sidebars(&rt, &mut app);
-    assert!(app.collapsed, "avoid mode must refuse to open the toolbar");
+    assert!(!app.collapsed, "avoid mode must not lock the toolbar closed");
     apply_input_shape(&rt, &app);
     let backend = rt.backend.as_any().downcast_ref::<TestBackend>().unwrap();
-    assert!(backend.input.borrow().is_empty(), "avoid mode must not capture input");
+    assert!(!backend.input.borrow().is_empty(), "an open toolbar must still capture input");
+    toggle_collapse(&rt, &mut app);
+    assert!(app.collapsed);
     app.avoid_active = false;
     expand_sidebars(&rt, &mut app);
     assert!(!app.collapsed);

@@ -27,7 +27,7 @@ impl ToolCursor {
         }
         // Visible controls use the arrow. A rail hidden during a stroke is
         // part of the canvas until the tool moves away or lifts.
-        if app.mode == 0 || app.launch.active() || app.avoid_active || app.settings_open
+        if app.mode == 0 || app.launch.active() || app.settings_open
             || app.select_mode || app.floating.is_some()
             || app.sidebar_drag.is_some() || app.tool_selector.dragged().is_some()
             || crate::over_ui(app, x, y) {
