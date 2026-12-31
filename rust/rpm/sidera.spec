@@ -1,7 +1,7 @@
 Name:           sidera
 Version:        3.3
 # RPM 的 Version/Release 字段用 '-' 分隔，故用 '.' 表示版本里的 '-'。
-Release:        Electro.stable.2
+Release:        Electro.stable.3
 Summary:        Linux 屏幕批注与教学演示工具（Rust，X11/Wayland，WPS 联动）
 
 License:        GPL-3.0-only
@@ -79,6 +79,9 @@ fi
 udevadm control --reload-rules 2>/dev/null || :
 
 %changelog
+* Thu Dec 31 2026 Carl_Jin <user@localhost> - 3.3-7
+- 3.3-Electro-stable.3：回移 X11 GPU 上屏延迟优化、白板 GPU 坐标覆盖层拖影修复和希沃白板/学之友避让时可手动展开工具栏的修复。
+
 * Fri Dec 25 2026 Carl_Jin <user@localhost> - 3.3-6
 - 3.3-Electro-stable.2：默认启用 GPU 渲染并在设置显示显卡信息，优化白板图形拖动；修复多 WPS 窗口翻页/预览卡顿与页数闪烁；合入课堂工具栏、桌面快捷方式等改进。
 

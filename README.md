@@ -5,7 +5,7 @@
 # Sidera · 星罗
 
 [![CI](https://github.com/offduckling4825/Sidera-annotation/actions/workflows/ci.yml/badge.svg)](https://github.com/offduckling4825/Sidera-annotation/actions/workflows/ci.yml)
-[![版本 3.3 Electro-stable.2](https://img.shields.io/badge/3.3-Electro--stable.2-b98237?style=flat-square)](https://github.com/offduckling4825/Sidera-annotation/releases/tag/v3.3-Electro-stable.2)
+[![版本 3.3 Electro-stable.3](https://img.shields.io/badge/3.3-Electro--stable.3-b98237?style=flat-square)](https://github.com/offduckling4825/Sidera-annotation/releases/tag/v3.3-Electro-stable.3)
 [![发行包下载次数](https://img.shields.io/github/downloads/offduckling4825/Sidera-annotation/total?style=flat-square&color=277965)](https://github.com/offduckling4825/Sidera-annotation/releases)
 [![Rust 1.93.1](https://img.shields.io/badge/Rust-1.93.1-966044?style=flat-square)](#从源码构建)
 [![许可 GPL v3](https://img.shields.io/badge/license-GPL_v3-5a6f69?style=flat-square)](LICENSE)
@@ -28,14 +28,14 @@
 
 ## 安装与开始使用
 
-下表列出 [3.3 Electro stable.2](https://github.com/offduckling4825/Sidera-annotation/releases/tag/v3.3-Electro-stable.2)的安装包。Linux 上用 `uname -m` 查看架构。`x86_64` 选 x86-64，`aarch64` 选 ARM64。[查看其他版本](https://github.com/offduckling4825/Sidera-annotation/releases)
+下表列出 [3.3 Electro stable.3](https://github.com/offduckling4825/Sidera-annotation/releases/tag/v3.3-Electro-stable.3)的安装包。Linux 上用 `uname -m` 查看架构。`x86_64` 选 x86-64，`aarch64` 选 ARM64。[查看其他版本](https://github.com/offduckling4825/Sidera-annotation/releases)
 
 | 系统 | x86-64 | ARM64 |
 | --- | :---: | :---: |
-| Debian / Ubuntu | [DEB](https://github.com/offduckling4825/Sidera-annotation/releases/download/v3.3-Electro-stable.2/sidera_3.3-Electro-stable.2_amd64.deb) | [DEB](https://github.com/offduckling4825/Sidera-annotation/releases/download/v3.3-Electro-stable.2/sidera_3.3-Electro-stable.2_arm64.deb) |
-| Fedora | [RPM](https://github.com/offduckling4825/Sidera-annotation/releases/download/v3.3-Electro-stable.2/sidera-3.3-Electro.stable.2.x86_64.rpm) | [RPM](https://github.com/offduckling4825/Sidera-annotation/releases/download/v3.3-Electro-stable.2/sidera-3.3-Electro.stable.2.aarch64.rpm) |
-| Arch Linux | [pkg.tar.zst](https://github.com/offduckling4825/Sidera-annotation/releases/download/v3.3-Electro-stable.2/sidera-3.3_electro_stable.2-1-x86_64.pkg.tar.zst) | [pkg.tar.zst](https://github.com/offduckling4825/Sidera-annotation/releases/download/v3.3-Electro-stable.2/sidera-3.3_electro_stable.2-1-aarch64.pkg.tar.zst) |
-| [Windows 10 / 11](windows/README.md) | [ZIP](https://github.com/offduckling4825/Sidera-annotation/releases/download/v3.3-Electro-stable.2/sidera-windows-x64.zip) | — |
+| Debian / Ubuntu | [DEB](https://github.com/offduckling4825/Sidera-annotation/releases/download/v3.3-Electro-stable.3/sidera_3.3-Electro-stable.3_amd64.deb) | [DEB](https://github.com/offduckling4825/Sidera-annotation/releases/download/v3.3-Electro-stable.3/sidera_3.3-Electro-stable.3_arm64.deb) |
+| Fedora | [RPM](https://github.com/offduckling4825/Sidera-annotation/releases/download/v3.3-Electro-stable.3/sidera-3.3-Electro.stable.3.x86_64.rpm) | [RPM](https://github.com/offduckling4825/Sidera-annotation/releases/download/v3.3-Electro-stable.3/sidera-3.3-Electro.stable.3.aarch64.rpm) |
+| Arch Linux | [pkg.tar.zst](https://github.com/offduckling4825/Sidera-annotation/releases/download/v3.3-Electro-stable.3/sidera-3.3_electro_stable.3-1-x86_64.pkg.tar.zst) | [pkg.tar.zst](https://github.com/offduckling4825/Sidera-annotation/releases/download/v3.3-Electro-stable.3/sidera-3.3_electro_stable.3-1-aarch64.pkg.tar.zst) |
+| [Windows 10 / 11](windows/README.md) | [ZIP](https://github.com/offduckling4825/Sidera-annotation/releases/download/v3.3-Electro-stable.3/sidera-windows-x64.zip) | — |
 
 ### Debian / Ubuntu
 
@@ -43,7 +43,7 @@
 
 ```sh
 arch=$(dpkg --print-architecture)
-pkg="sidera_3.3-Electro-stable.2_${arch}.deb"
+pkg="sidera_3.3-Electro-stable.3_${arch}.deb"
 sha256sum "$pkg"
 ```
 
@@ -51,8 +51,8 @@ sha256sum "$pkg"
 <summary>核对 DEB 的 SHA-256 和依赖</summary>
 
 ```text
-c2b16621d5a9171095add92ffb4ccde4b1851a7ba92bae19854ecc0c2d7441a7  sidera_3.3-Electro-stable.2_amd64.deb
-f5d206a150badb6f4900a69d33c997d31aeb8ca85a10602715950908096cbae0  sidera_3.3-Electro-stable.2_arm64.deb
+4e8931db0a80b6953bc60932d9aaa94b76c9a586566c7b3162d89fd87b7b0f79  sidera_3.3-Electro-stable.3_amd64.deb
+c0cd1497e2e9c1ce46f43d7f49d75739e277b85a7388c1a1f20f40087eb1993f  sidera_3.3-Electro-stable.3_arm64.deb
 ```
 
 这两个 DEB 都依赖 `libc6 (>= 2.30)` 和 `libgcc-s1`。推荐安装 `fonts-noto-cjk`、`python3`、`libvulkan1`、`libegl1` 和 `libgles2`。如果系统禁用了推荐依赖，登记 WPS 加载项或安装 GNOME 扩展前请先确认能运行 `python3`。其他版本可用 `dpkg-deb -f "$pkg" Architecture Depends Recommends` 查看。
@@ -73,13 +73,13 @@ sudo apt install "./$pkg"
 **Fedora**
 
 ```sh
-sudo dnf install ./sidera-3.3-Electro.stable.2.x86_64.rpm
+sudo dnf install ./sidera-3.3-Electro.stable.3.x86_64.rpm
 ```
 
 **Arch Linux**
 
 ```sh
-sudo pacman -U ./sidera-3.3_electro_stable.2-1-x86_64.pkg.tar.zst
+sudo pacman -U ./sidera-3.3_electro_stable.3-1-x86_64.pkg.tar.zst
 ```
 
 **Windows 10 / 11 x64**
@@ -99,7 +99,7 @@ sudo pacman -U ./sidera-3.3_electro_stable.2-1-x86_64.pkg.tar.zst
 
 ## 界面预览
 
-> 本页按当前源码介绍操作。上面的 3.3 stable.2 安装包已包含这些改动：课堂计时器、连续翻页、画笔面板防误触、彻底清除、工具栏启动位置、开发者选项和桌面快捷方式等。
+> 本页按当前源码介绍操作。上面的 3.3 stable.3 安装包已包含这些改动：课堂计时器、连续翻页、画笔面板防误触、彻底清除、工具栏启动位置、开发者选项和桌面快捷方式等。
 
 ### 换笔、擦除和撤销
 

@@ -6,18 +6,18 @@ Windows 版面向 Windows 10 / 11 x64，使用 Win32 覆盖层，与 Linux 版�
 
 ## 当前状态
 
-下载时请同时记录标签和 ZIP 的校验值。3.3 stable.2 已包含 GPU 首帧提交崩溃、透明区域拦截点击的修复。复现时请注明使用发布包还是自行编译的程序。
+下载时请同时记录标签和 ZIP 的校验值。3.3 stable.3 已包含 GPU 首帧提交崩溃、透明区域拦截点击的修复。复现时请注明使用发布包还是自行编译的程序。
 
 <details>
-<summary>在 PowerShell 中核对 3.3 stable.2 安装包</summary>
+<summary>在 PowerShell 中核对 3.3 stable.3 安装包</summary>
 
-在 ZIP 所在目录运行以下命令。此处的校验值只适用于 [v3.3-Electro-stable.2](https://github.com/offduckling4825/Sidera-annotation/releases/tag/v3.3-Electro-stable.2) 的 Windows x64 附件。其他版本可能使用相同文件名。
+在 ZIP 所在目录运行以下命令。此处的校验值只适用于 [v3.3-Electro-stable.3](https://github.com/offduckling4825/Sidera-annotation/releases/tag/v3.3-Electro-stable.3) 的 Windows x64 附件。其他版本可能使用相同文件名。
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath .\sidera-windows-x64.zip
 ```
 
-预期 SHA-256 为 `88943694a534c6ba7cf6f368fb67af5c3756002971f2c5c43bb1e9d01df9467a`。如不匹配，先核对下载来源和标签。
+预期 SHA-256 为 `65f80d191a4d00d16cd422b35cbfb48a90dfae6a7016938b24c54a3ea87383be`。如不匹配，先核对下载来源和标签。
 
 </details>
 

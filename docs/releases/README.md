@@ -4,6 +4,20 @@
 
 选安装包时，先看 [README 的系统与架构表](../../README.md#安装与开始使用)。要查某次发行到底包含哪些文件，请打开[Sidera 发布页](https://github.com/offduckling4825/Sidera-annotation/releases)，按完整标签核对附件。仓库中只为部分版本单独保存了发布说明。
 
+## 3.3 Electro stable.3
+
+[发行页](https://github.com/offduckling4825/Sidera-annotation/releases/tag/v3.3-Electro-stable.3) · [安装包和 DEB 校验值](../../README.md#安装与开始使用) · [Windows ZIP 校验值](../../windows/README.md#当前状态) · [功能变化](../../CHANGELOG.md#stable3)
+
+2026-12-31 的 `v3.3-Electro-stable.3` 是面向 X11 课堂设备的稳定修订版，回移了 X11 GPU 上屏延迟、白板 GPU 覆盖层拖影和希沃白板/学之友避让时可手动展开工具栏三项修复。附件包括 Linux 双架构各三种格式，以及 Windows x64 的 ZIP。
+
+| 来源 | 版本或文件名示例 |
+| --- | --- |
+| Cargo | `3.3.0-Electro-stable.3` |
+| DEB | `sidera_3.3-Electro-stable.3_arm64.deb` |
+| RPM | `sidera-3.3-Electro.stable.3.aarch64.rpm` |
+| Arch | `sidera-3.3_electro_stable.3-1-aarch64.pkg.tar.zst` |
+| Windows | `sidera-windows-x64.zip`，不同标签下文件名相同 |
+
 ## 3.3 Electro stable.2
 
 [发行页](https://github.com/offduckling4825/Sidera-annotation/releases/tag/v3.3-Electro-stable.2) · [安装包和 DEB 校验值](../../README.md#安装与开始使用) · [Windows ZIP 校验值](../../windows/README.md#当前状态) · [功能变化](../../CHANGELOG.md)
